@@ -1,4 +1,20 @@
 use farpilot_core::identity::{HostIdentity, HostProof};
+
+#[test]
+fn host_proof_matches_dalek_v2_wire_bytes() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let identity = HostIdentity::from_secret_bytes(&[42; 32]);
+    let challenge = [7; 32];
+    let proof = identity.sign_challenge("host_lab", &challenge);
+    // Recorded with ed25519-dalek 2.2.0 for the synthetic seed and challenge above.
+    let public = "GX9rI+FshTLGq8g4+s1ep4m+DHaykgM0A5v6iz02jWE=";
+    let signature =
+        "HnlTDCUsMZRZkbOtNEELblGCbdbi9inJpyk9OTAk1k06EytFKfYS4I43/Ua6AiCMiGZzBTX14t7UwGQgvs7bBw==";
+    assert_eq!(STANDARD.encode(identity.public_key().to_bytes()), public);
+    assert_eq!(STANDARD.encode(proof.to_bytes()), signature);
+    let previous = HostProof::from_bytes(&STANDARD.decode(signature).unwrap().try_into().unwrap());
+    HostProof::verify(identity.public_key(), "host_lab", &challenge, &previous).unwrap();
+}
 use farpilot_core::pairing::{PairingError, PairingToken, PairingTokenStore};
 use std::collections::HashSet;
 use std::time::{Duration, SystemTime};

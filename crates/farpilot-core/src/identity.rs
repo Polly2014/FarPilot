@@ -1,5 +1,5 @@
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
-use rand::rngs::OsRng;
+use rand::{RngCore, rngs::OsRng};
 use thiserror::Error;
 use zeroize::Zeroizing;
 
@@ -15,9 +15,9 @@ pub struct HostIdentity {
 
 impl HostIdentity {
     pub fn generate() -> Self {
-        Self {
-            signing_key: SigningKey::generate(&mut OsRng),
-        }
+        let mut seed = Zeroizing::new([0u8; 32]);
+        OsRng.fill_bytes(seed.as_mut());
+        Self::from_secret_bytes(&seed)
     }
 
     pub fn from_secret_bytes(bytes: &[u8; 32]) -> Self {
