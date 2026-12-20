@@ -4,7 +4,7 @@
 
 ## Zero telemetry
 
-FarPilot uses a zero telemetry model. FarPilot software sends no telemetry and does not transmit:
+FarPilot uses a zero telemetry model. FarPilot software sends no telemetry. In particular it does not collect these as analytics:
 
 - project analytics or usage statistics;
 - crash reports;
@@ -19,7 +19,7 @@ FarPilot does not operate a project call-home service. GitHub may expose aggrega
 
 FarPilot communicates only when a user or operator requests or configures the relevant operation:
 
-- GitHub Releases when a user explicitly installs or updates FarPilot;
+- GitHub Releases or the configured preview download origin when a user explicitly installs or updates FarPilot; like other web servers, download sites can observe request addresses and times;
 - the user's configured self-hosted Gateway over HTTPS/WSS;
 - standard SSH connections from an authorized client to that Gateway;
 - Certbot and Let's Encrypt when a Gateway operator requests certificate provisioning.
@@ -38,6 +38,8 @@ A Gateway controlled by its operator stores the minimum metadata required for au
 - audit timestamps, action types, outcomes, identifiers, and coarse byte counts.
 
 Terminal plaintext passes through the operator-controlled Gateway memory while a live session is relayed. FarPilot does not persist terminal payloads or scrollback.
+
+The native Machine channel also relays workspace and terminal data through that trusted Gateway. `gateway inventory` reads local device and Host names, IDs and effective grants. Its output is for administrators, not public logs. The command does not publish a management API. Keep operator configuration and database backups outside the public repository.
 
 FarPilot application logs must not contain:
 

@@ -1,16 +1,16 @@
 # FarPilot
 
-> Pilot your agents from anywhere.
+Manage local and remote workspaces in one unmodified Herdr TUI. FarPilot also supports ordinary SSH terminals. Windows initiates the connection to your Linux Gateway over WSS; it does not need an inbound SSH server.
 
-FarPilot securely connects standard SSH terminals to persistent Herdr sessions on outbound-only Windows hosts. A Linux Gateway accepts restricted SSH clients, while the Windows Host reaches it over outbound WSS 443 and exposes no inbound listener.
+**Unsigned preview, not a stable release.** Native Machine connectivity and Windows background startup have been observed on one deployment. Sleep/wake, sign-in recovery and multiple physical Hosts still need field acceptance. The preview installer is separate from the stable release workflow. Use only with authorization for the devices, Gateway and data involved.
 
-## Stage 0 status
+## Choose a starting point
 
-The private Stage 0 deployment has passed its nine acceptance criteria on Windows, macOS, and iPhone. Protocol, Gateway, Host, pairing, revocation, restricted SSH attachment, deployment assets, and regression tests are implemented.
+1. **Gateway owner:** use your own registered HTTPS origin and private operator configuration. See [operator commands](#gateway-operations). The public download service provides software, not access to a shared relay.
+2. **Windows user:** install the [Windows Host](#windows-host), enroll once and choose foreground or opt-in background mode. Keep the configured Herdr 0.9.5 session running.
+3. **Mac user:** build the [preview CLI](#macos-or-linux-cli), claim a native invitation, run the printed `herdr machine add` command and check `herdr machine status DevBox`. Day to day, open `herdr`.
 
-Stage 0.5 Window A also passed live CRT, desktop keyboard, natural token expiry, iPhone Safari, Moshi pairing/revocation/re-pair, existing Mac fallback, state-integrity, and log-redaction checks. The currently verified Windows operating mode is `farpilot host start` in a normal non-administrator PowerShell kept running and minimized. Unattended/background Host startup is not yet accepted, and Window B installer/rollback testing is deferred.
-
-One-command installers and the verified release workflow are implemented on `main`, but the short installer endpoints and first stable GitHub Release are not live until a signed Release is published and the reviewed Nginx routes are deployed.
+Commands below describe this branch. A running Gateway or downloaded script from an earlier build may not include them. Check `farpilot --version` and `Get-Command .\install.ps1 -Syntax` before using new options.
 
 ## Native Herdr Machine compatibility (experimental)
 
@@ -33,7 +33,7 @@ The [macOS integration lab](tests/e2e/README.md#real-openssh-comparison) exercis
 ## Architecture
 
 ```text
-Mac OpenSSH / iPhone Moshi
+Mac Herdr Machine / ordinary SSH terminal
             |
             v
    FarPilot Gateway on Linux
@@ -42,14 +42,37 @@ Mac OpenSSH / iPhone Moshi
             |
    FarPilot Host on Windows 11
             |
-          Herdr
+    Herdr bridge / ConPTY
 ```
+
+SSH and WSS are separate encrypted connections. The Gateway can see relayed data in memory; this is not end-to-end encryption. Keep application data, certificates, real hostnames, logs and backups outside this public checkout. Use [gateway.example.nginx](deploy/gateway/gateway.example.nginx) only as a template.
+
+## Gateway operations
+
+Run locally as the Gateway operator with `FARPILOT_DATABASE_URL` set to the existing service database. Do not paste its contents or command output into public issues.
+
+| Command | Purpose |
+|---|---|
+| `farpilot gateway enrollment create` | Issue a one-use Host enrollment code. Deliver it privately, not as a client pairing link. |
+| `farpilot gateway inventory` | List active registered Hosts, devices and effective grants, including unpaired entries. This is not live connectivity. |
+| `farpilot gateway inventory --json` | Read-only snapshot: `hosts`, `devices`, `grants`. Requires an already migrated database. Names and identifiers are private; no keys or tokens are included. |
+| `farpilot devices` | Existing device list with fingerprints. |
+| `farpilot revoke <device-id> --yes` | Revoke one device and rewrite managed keys. Check the inventory afterwards. |
+
+No public management endpoint is required. On Windows, `farpilot host status --json` distinguishes `not_enrolled`, `incomplete` and `configured` from runtime health. A missing managed report does not prove a foreground Host is offline.
 
 ## One-command installation
 
 ### macOS or Linux CLI
 
-Latest stable release:
+For this preview, from a reviewed checkout with Rust installed:
+
+```bash
+cargo install --locked --path crates/farpilot-cli
+farpilot --version
+```
+
+The stable short installer endpoints and first stable GitHub Release are not live. The following stable examples are for future releases only; `v0.1.1` is an example, not a published target:
 
 ```bash
 curl -fsSL https://farpilot.polly.wang/install.sh | sh
@@ -77,18 +100,29 @@ export PATH="$HOME/.local/bin:$PATH"
 
 ### Windows Host
 
-The hosted `/install.ps1` serves the **unsigned native preview**, not the stable installer. On Windows x64, keep Herdr 0.9.5 running and stop any earlier FarPilot Host before upgrading. In a normal non-administrator PowerShell session:
+The hosted `/install.ps1` serves an **unsigned native preview**. Inspect the script from the exact build you intend to use before execution. On Windows x64, use a normal non-administrator PowerShell session. Stop an older foreground Host before starting another.
 
 ```powershell
 irm https://farpilot.polly.wang/install.ps1 | iex
 ```
 
-The download site is not a default Gateway. A fresh install verifies and places the CLI under `%LOCALAPPDATA%\FarPilot\preview` and exits without registering, pairing or starting a Host. Enrollment requires your own HTTPS Gateway and its invitation. An enrolled Host uses only the saved Gateway. Check the displayed Gateway before choosing:
+With the **generated script from this branch's Windows CI artifact** saved as `install.ps1`:
+
+```powershell
+.\install.ps1 -Gateway https://gateway.example.com -Name Work
+.\install.ps1 -Status
+.\install.ps1 -Upgrade
+.\install.ps1 -Uninstall -DryRun
+```
+
+Replace the example origin with your own. Enrollment prompts for the one-use code without putting it on the command line and refuses to replace an existing registration. `-Upgrade` requires a managed install and explicit **B** before activating it. Keep the previous script until you have verified the new installation. See [uninstall](docs/uninstall.md) before removing anything.
+
+A fresh install without options verifies and places the CLI under `%LOCALAPPDATA%\FarPilot\preview` and exits without registering, pairing or starting a Host. An enrolled Host uses only the saved Gateway. Check the displayed Gateway before choosing:
 
 - **Enter**: exit. **S**: foreground, no new invitation. **P**: issue a five-minute native pairing invitation and run in the foreground.
 - **B**: explicitly install the verified CLI + runner ZIP, update user PATH and start the limited, current-user `FarPilot Host` sign-in task. This uses the managed installer's `-NativeBackground` mode and requires an existing registration. The installer waits for fresh online status and rolls back failed activation. It never starts Herdr itself. To stop and prevent login startup, run `Disable-ScheduledTask -TaskName 'FarPilot Host'` and `Stop-ScheduledTask -TaskName 'FarPilot Host'`.
 
-The Host checks for a Gateway response every 30 seconds and retries a stalled connection using bounded backoff. To check managed status, use `farpilot host status`. A reachable Host still requires a running compatible Herdr session.
+The Host checks for a Gateway response every 30 seconds and retries a stalled connection using bounded backoff. For an enrolled background Host, open a new PowerShell and run `farpilot host pair --native` when a new Mac needs access. Do not issue another invitation for an existing pairing.
 
 If background startup times out, keep the task result and the two status-file indicators from the error. Missing files mean no startup report was observed, not necessarily a network failure. The runner accepts the managed `bin` junction only when the resolved executables share a direct release directory under `%LOCALAPPDATA%\FarPilot\releases`. Use **S** for foreground operation while troubleshooting.
 
@@ -109,7 +143,7 @@ Windows releases are installed under `%LOCALAPPDATA%\FarPilot\releases`; managed
 
 ### Ubuntu Gateway
 
-First install on supported Ubuntu:
+Stable installer examples only, pending a signed release. For existing test installations see the [operator runbook](docs/stage0-runbook.md). First install on supported Ubuntu:
 
 ```bash
 curl -fsSL https://farpilot.polly.wang/install.sh \
@@ -144,7 +178,7 @@ Updates are explicit and user-initiated. FarPilot does not perform background au
 
 ## Verification and trust
 
-Every direct installer requires the release manifest's SHA-256 digest and verifies the staged binary version before activation. Windows also enforces Authenticode policy when a signature is present. SHA-256 protects against corruption or a mismatched asset; it does not protect against simultaneous compromise of the release host and manifest.
+Stable installers check a release manifest; the unsigned Windows preview pins hashes inside the script instead. SHA-256 detects corruption, not simultaneous compromise of the script and binaries. Stable Windows tag builds must verify both executables against an approved signing identity before packaging.
 
 Read [Installer security](docs/installer-security.md) for the trust boundary, rollback guarantees, and inspect-before-execute commands.
 

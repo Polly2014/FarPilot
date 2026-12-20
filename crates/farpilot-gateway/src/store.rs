@@ -4,6 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use farpilot_core::pairing::{PairingTokenRecord, pairing_token_digest};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use sqlx::migrate::MigrateError;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -16,6 +17,26 @@ static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 #[derive(Clone)]
 pub struct GatewayStore {
     pool: SqlitePool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Inventory {
+    pub hosts: Vec<InventoryEntry>,
+    pub devices: Vec<InventoryEntry>,
+    pub grants: Vec<InventoryGrant>,
+}
+
+#[derive(Debug, FromRow, Serialize)]
+pub struct InventoryEntry {
+    pub id: String,
+    pub display_name: String,
+}
+
+#[derive(Debug, FromRow, Serialize)]
+pub struct InventoryGrant {
+    pub device_id: String,
+    pub host_id: String,
+    pub native: bool,
 }
 
 #[derive(Clone, Debug, Eq, FromRow, PartialEq)]
@@ -103,6 +124,34 @@ impl PartialEq for StoreError {
 }
 
 impl GatewayStore {
+    /// Inspect one consistent snapshot without running migrations or creating a database.
+    pub async fn inventory(database_url: &str) -> Result<Inventory, StoreError> {
+        let options = SqliteConnectOptions::from_str(database_url)?
+            .create_if_missing(false)
+            .read_only(true);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await?;
+        let mut snapshot = pool.begin().await?;
+        let hosts = sqlx::query_as("SELECT id, display_name FROM hosts WHERE revoked_at_ms IS NULL ORDER BY display_name, id")
+            .fetch_all(&mut *snapshot).await?;
+        let devices = sqlx::query_as("SELECT id, display_name FROM devices WHERE revoked_at_ms IS NULL ORDER BY display_name, id")
+            .fetch_all(&mut *snapshot).await?;
+        let grants = sqlx::query_as(
+            "SELECT g.device_id, g.host_id, d.native_host_id IS NOT NULL AS native \
+             FROM device_host_grants g JOIN devices d ON d.id=g.device_id JOIN hosts h ON h.id=g.host_id \
+             WHERE g.revoked_at_ms IS NULL AND d.revoked_at_ms IS NULL AND h.revoked_at_ms IS NULL \
+             AND (d.native_host_id IS NULL OR d.native_host_id=g.host_id) ORDER BY g.host_id, g.device_id"
+        ).fetch_all(&mut *snapshot).await?;
+        snapshot.commit().await?;
+        Ok(Inventory {
+            hosts,
+            devices,
+            grants,
+        })
+    }
+
     pub async fn connect(database_url: &str) -> Result<Self, StoreError> {
         let options = SqliteConnectOptions::from_str(database_url)?
             .create_if_missing(true)
@@ -186,7 +235,8 @@ impl GatewayStore {
             "INSERT INTO device_host_grants \
              (device_id, host_id, created_at_ms, revoked_at_ms) \
              SELECT ?, ?, ?, NULL \
-             WHERE EXISTS (SELECT 1 FROM devices WHERE id = ? AND revoked_at_ms IS NULL) \
+             WHERE EXISTS (SELECT 1 FROM devices WHERE id = ? AND revoked_at_ms IS NULL \
+               AND (native_host_id IS NULL OR native_host_id = ?)) \
                AND EXISTS (SELECT 1 FROM hosts WHERE id = ? AND revoked_at_ms IS NULL) \
              ON CONFLICT(device_id, host_id) DO UPDATE SET revoked_at_ms = NULL",
         )
@@ -195,9 +245,16 @@ impl GatewayStore {
         .bind(now_ms)
         .bind(device_id)
         .bind(host_id)
+        .bind(host_id)
         .execute(&self.pool)
         .await?;
         if result.rows_affected() != 1 {
+            let conflict: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM devices WHERE id=? AND revoked_at_ms IS NULL AND native_host_id<>?)"
+            ).bind(device_id).bind(host_id).fetch_one(&self.pool).await?;
+            if conflict {
+                return Err(StoreError::KeyBindingConflict);
+            }
             return Err(StoreError::DeviceRevoked);
         }
         Ok(())
@@ -213,6 +270,7 @@ impl GatewayStore {
              JOIN devices d ON d.id = g.device_id \
              JOIN hosts h ON h.id = g.host_id \
              WHERE g.device_id = ? AND g.host_id = ? \
+               AND (d.native_host_id IS NULL OR d.native_host_id=g.host_id) \
                AND g.revoked_at_ms IS NULL \
                AND d.revoked_at_ms IS NULL \
                AND h.revoked_at_ms IS NULL",
@@ -392,6 +450,7 @@ impl GatewayStore {
              JOIN device_host_grants g ON g.host_id = h.id \
              JOIN devices d ON d.id = g.device_id \
              WHERE d.id = ? AND d.revoked_at_ms IS NULL \
+               AND (d.native_host_id IS NULL OR d.native_host_id=g.host_id) \
                AND g.revoked_at_ms IS NULL AND h.revoked_at_ms IS NULL \
              ORDER BY h.display_name, h.id",
         )

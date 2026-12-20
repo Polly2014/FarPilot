@@ -58,7 +58,9 @@ pub async fn pair(code_or_url: &str, native: bool, profile: Option<&str>) -> any
     if native {
         payload["native"] = true.into();
     }
-    let response = reqwest::Client::new()
+    let response = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?
         .post(claim_url)
         .json(&payload)
         .send()

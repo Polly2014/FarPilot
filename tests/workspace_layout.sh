@@ -55,7 +55,8 @@ grep -Fq 'zero telemetry' "$privacy_policy"
 grep -Fq 'GitHub Security Advisories' "$security_policy"
 grep -Fq '* @Polly2014' "$codeowners"
 grep -Fq '/.github/workflows/ @Polly2014' "$codeowners"
-grep -Fq 'implemented on `main`' "$readme"
+grep -Fq 'Unsigned preview, not a stable release' "$readme"
+grep -Fq 'farpilot gateway inventory --json' "$readme"
 grep -Fq 'short installer endpoints and first stable GitHub Release are not live' "$readme"
 grep -Fq 'application submitted on 2026-11-15 was not approved at this time' "$readme"
 if test -f "$uninstall_doc"; then
@@ -83,7 +84,7 @@ grep -Fq -- '-Uninstall' "$uninstall_doc"
 grep -Fq -- '-PurgeState' "$uninstall_doc"
 grep -Fq 'SSH keys and profiles are preserved by default' "$uninstall_doc"
 grep -Fq 'Gateway environment, database, authorized keys, SSH host keys, and certificates are preserved by default' "$uninstall_doc"
-grep -Fq "powershell -ExecutionPolicy Bypass -File .\\install.ps1 -Uninstall -InstallDir 'C:\\Tools\\FarPilot'" "$uninstall_doc"
+grep -Fq ".\\install.ps1 -Uninstall -InstallDir 'C:\\Tools\\FarPilot'" "$uninstall_doc"
 if awk '
   /^```powershell[[:space:]]*$/ { in_powershell = 1; next }
   in_powershell && /^```/ { in_powershell = 0; next }

@@ -206,6 +206,23 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $runnerVersion -ne "farpilot-host-runner $expectedVersion") {
             throw "unexpected farpilot-host-runner.exe version output"
           }
+      - name: Require trusted Windows signatures for stable tags
+        if: runner.os == 'Windows' && github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          EXPECTED_SIGNER: ${{ vars.FARPILOT_WINDOWS_SIGNER_THUMBPRINT }}
+        run: |
+          if ($env:EXPECTED_SIGNER -notmatch '^[0-9A-Fa-f]{40}$') {
+            throw 'Stable publication blocked: no approved Windows signer.'
+          }
+          foreach ($name in 'farpilot.exe', 'farpilot-host-runner.exe') {
+            $signature = Get-AuthenticodeSignature -LiteralPath "target/${{ matrix.target }}/release/$name"
+            if ($signature.Status -ne 'Valid' -or
+                $signature.SignerCertificate.Thumbprint -ne $env:EXPECTED_SIGNER -or
+                $null -eq $signature.TimeStamperCertificate) {
+              throw "Stable publication blocked: $name requires a valid timestamped signature from the approved signer."
+            }
+          }
       - name: Stage release binary
         if: runner.os != 'Windows'
         shell: bash

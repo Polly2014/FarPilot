@@ -58,8 +58,18 @@ enum HostCommand {
     Setup {
         #[arg(long, value_parser = parse_https_url)]
         gateway: Url,
+        #[arg(
+            long,
+            required_unless_present = "enrollment_code_stdin",
+            conflicts_with = "enrollment_code_stdin"
+        )]
+        enrollment_code: Option<String>,
+        /// Read a single invitation from stdin instead of including it in process arguments.
         #[arg(long)]
-        enrollment_code: String,
+        enrollment_code_stdin: bool,
+        /// Register only; request a native invitation separately.
+        #[arg(long)]
+        native: bool,
         #[arg(long)]
         name: String,
     },
@@ -89,6 +99,11 @@ enum HostCommand {
 
 #[derive(Debug, Subcommand)]
 enum GatewayCommand {
+    /// List active Hosts, client devices and grants from the local Gateway database.
+    Inventory {
+        #[arg(long)]
+        json: bool,
+    },
     /// Restricted non-PTY SSH entry for one device and one Host.
     #[cfg(unix)]
     NativeSsh {
@@ -162,9 +177,21 @@ async fn main() -> anyhow::Result<()> {
                 HostCommand::Setup {
                     gateway,
                     enrollment_code,
+                    enrollment_code_stdin,
+                    native,
                     name,
                 },
-        } => host_cmd::setup(gateway, &enrollment_code, &name).await,
+        } => {
+            let code = if enrollment_code_stdin {
+                let mut line = String::new();
+                std::io::stdin().read_line(&mut line)?;
+                line
+            } else {
+                enrollment_code.ok_or_else(|| anyhow::anyhow!("missing enrollment code"))?
+            };
+            anyhow::ensure!(!code.trim().is_empty(), "empty enrollment code");
+            host_cmd::setup(gateway, code.trim(), &name, native).await
+        }
         Command::Host {
             command: HostCommand::Start,
         } => host_cmd::start().await,
@@ -203,6 +230,9 @@ async fn main() -> anyhow::Result<()> {
                 },
         } => gateway_cmd::native_check(device_id, host_id, &socket).await,
         Command::Gateway {
+            command: GatewayCommand::Inventory { json },
+        } => device_cmd::inventory(json).await,
+        Command::Gateway {
             command: GatewayCommand::Attach { device_id, socket },
         } => gateway_cmd::run_attach(&device_id, &socket).await,
         Command::Gateway {
@@ -239,8 +269,16 @@ fn parse_https_url(value: &str) -> Result<Url, String> {
     if url.scheme() != "https" || url.host_str().is_none() {
         return Err("Gateway URL must use https://".into());
     }
-    if url.query().is_some() || url.fragment().is_some() {
-        return Err("Gateway URL must not contain a query or fragment".into());
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(
+            "Gateway URL must be an HTTPS origin without credentials, path, query or fragment"
+                .into(),
+        );
     }
     Ok(url)
 }

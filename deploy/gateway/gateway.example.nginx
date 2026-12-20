@@ -4,7 +4,7 @@ limit_conn_zone $binary_remote_addr zone=farpilot_conn:10m;
 server {
     listen 80;
     listen [::]:80;
-    server_name farpilot.polly.wang;
+    server_name gateway.example.com;
 
     client_max_body_size 16k;
 
@@ -81,6 +81,6 @@ server {
     add_header Referrer-Policy "no-referrer" always;
     add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
 
-    access_log /var/log/nginx/farpilot.polly.wang.access.log;
-    error_log /var/log/nginx/farpilot.polly.wang.error.log;
+    access_log /var/log/nginx/farpilot.access.log;
+    error_log /var/log/nginx/farpilot.error.log;
 }

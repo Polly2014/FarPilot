@@ -3,6 +3,29 @@ use std::path::PathBuf;
 use farpilot_gateway::authorized_keys::{AuthorizedDeviceKey, write_authorized_keys};
 use farpilot_gateway::store::GatewayStore;
 
+pub async fn inventory(json: bool) -> anyhow::Result<()> {
+    let url = database_url_from(std::env::var("FARPILOT_DATABASE_URL").ok())?;
+    let snapshot = GatewayStore::inventory(&url).await?;
+    if json {
+        println!("{}", serde_json::to_string(&snapshot)?);
+        return Ok(());
+    }
+    println!("HOSTS ({})", snapshot.hosts.len());
+    for host in &snapshot.hosts {
+        println!("{}\t{:?}", host.id, host.display_name);
+    }
+    println!("DEVICES ({})", snapshot.devices.len());
+    for device in &snapshot.devices {
+        println!("{}\t{:?}", device.id, device.display_name);
+    }
+    println!("ACTIVE GRANTS ({})", snapshot.grants.len());
+    for grant in snapshot.grants {
+        let mode = if grant.native { "native" } else { "terminal" };
+        println!("{} -> {}\t{mode}", grant.device_id, grant.host_id);
+    }
+    Ok(())
+}
+
 pub async fn list() -> anyhow::Result<()> {
     let store = open_store().await?;
     for device in store.list_active_devices().await? {

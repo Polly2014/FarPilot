@@ -2,7 +2,7 @@
 
 ## Scope and trust boundary
 
-The direct installers trust two HTTPS origins:
+The stable direct installers trust two HTTPS origins:
 
 1. `farpilot.polly.wang` for the stable bootstrap script and latest-manifest redirect;
 2. GitHub Release hosting for immutable versioned manifests and release assets.
@@ -23,7 +23,9 @@ The Windows installer is current-user scoped. Releases live under `%LOCALAPPDATA
 
 Published Windows packages are ZIP archives containing exactly two root-level regular files: `farpilot.exe` and `farpilot-host-runner.exe`. Before extraction, the installer validates the complete central directory and rejects missing, extra, nested, absolute, drive-qualified, traversal, duplicate-case, directory, symlink/reparse, empty, oversized, or otherwise unexpected entries. Each entry is limited to 64 MiB and the aggregate uncompressed size to 96 MiB. Accepted bytes are copied into installer-created files under a unique managed staging directory; archive-created filesystem metadata is never trusted. Local single-EXE injection remains only as a legacy migration and test path, while remote manifests must identify the ZIP format.
 
-SHA-256 is mandatory for the complete package. After extraction, both executables must be regular non-reparse files, independently satisfy the Authenticode policy, and report the exact manifest version before task, process, PATH, junction, or release activation changes. An unsigned Stage 0 binary is accepted only when the package digest matches. If Authenticode is present, the installer accepts `Valid` and rejects invalid signature states. A later release may declare signatures mandatory.
+SHA-256 is mandatory for the complete package. After extraction, both executables must be regular non-reparse files, independently satisfy the Authenticode policy, and report the exact manifest version before task, process, PATH, junction, or release activation changes. The managed installer allows digest-verified unsigned previews and rejects invalid signatures. Stable tag publication separately requires both signatures; see [code signing policy](code-signing-policy.md).
+
+The generated preview installer pins the CLI and ZIP digests in the script, not an independently signed manifest. Its download origin can be selected at packaging time with `-DownloadOrigin`; this is not an enrollment target. The default invocation on an unregistered machine only downloads software. `-Gateway` and `-Name` explicitly select enrollment. `-Status` and `-Uninstall` do not download a replacement. A deployment must explicitly choose which generated artifact to serve: a PR or CI build never changes the live site.
 
 Host identity and configuration remain outside release directories and are never deleted during an upgrade. When an existing managed Host was running, activation starts the replacement Runner and commits only after `host-status.json` reports a fresh `online` state; timeout stops the replacement and restores the prior task, PATH, junctions, install metadata, and release. Default `-Uninstall` also preserves identity and configuration; only `-Uninstall -PurgeState` after exact typed confirmation removes known identity/configuration files. Uninstall preflights managed trees, quarantines removals transactionally, and refuses external or reparse-point paths.
 

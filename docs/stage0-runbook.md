@@ -1,5 +1,7 @@
 # FarPilot Stage 0 Runbook
 
+> Historical terminal-mode procedure. For current native pairing, the managed runner and the unsigned Windows preview, use the [current guide](../README.md). Do not apply Stage 0 startup-task or stable-release instructions to a preview installation.
+
 ## Prerequisites
 
 - A private Azure VM with DNS pointing to it.

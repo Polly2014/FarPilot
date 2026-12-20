@@ -12,17 +12,17 @@ FarPilot uninstall is deliberately conservative. Revoke remote access first, rem
 
 ## Windows Host
 
-Run from a normal, non-administrator PowerShell session. Download and inspect the installer before using its uninstall mode:
+Run from a normal, non-administrator PowerShell session. Use the matching **generated** `install.ps1` from your reviewed Windows build. Older hosted previews (including 0.1.2) do not accept uninstall options; do not invoke those as uninstallers. The standalone managed installer in `deploy/windows` handles managed state, not the portable preview executable. Inspect the parameters before running:
 
 ```powershell
-irm https://farpilot.polly.wang/install.ps1 -OutFile install.ps1
+Get-Command .\install.ps1 -Syntax
 Get-Content .\install.ps1
 ```
 
 ### Preview
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall -DryRun
+.\install.ps1 -Uninstall -DryRun
 ```
 
 Dry run shows the managed task, process, PATH, junction, release, and state actions without changing them.
@@ -30,10 +30,10 @@ Dry run shows the managed task, process, PATH, junction, release, and state acti
 ### Default uninstall
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall
+.\install.ps1 -Uninstall
 ```
 
-Default uninstall removes only installer-owned executable state:
+Stop any foreground preview first. The generated wrapper also removes the matching `%LOCALAPPDATA%\FarPilot\preview\farpilot.exe` after successful managed removal. It refuses to delete a different build. It does not delete unrelated files. Default managed uninstall removes only installer-owned executable state:
 
 - the managed `FarPilot Host` Scheduled Task;
 - `farpilot.exe` and `farpilot-host-runner.exe` processes whose executable path is under a managed release, `current`, or visible `bin` path;
@@ -57,10 +57,12 @@ The operation is idempotent: running default uninstall again is safe.
 
 ### Legacy custom install directory
 
+The following advanced options require the standalone managed installer, not the preview wrapper.
+
 Current installations persist their visible-bin path and discover it automatically. A pre-metadata installation created with a custom `-InstallDir` and `-NoStartupTask` may need an explicit recovery hint:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall -InstallDir 'C:\Tools\FarPilot'
+.\install.ps1 -Uninstall -InstallDir 'C:\Tools\FarPilot'
 ```
 
 The hint is accepted only when the path is a validated installer-owned junction into the managed FarPilot release root. External, regular, malformed, or unrelated paths are rejected before mutation.
@@ -72,7 +74,7 @@ Do not pass `-InstallDir` when managed install metadata or the managed Scheduled
 Only after backing up or intentionally abandoning the Host identity, run:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall -PurgeState
+.\install.ps1 -Uninstall -PurgeState
 ```
 
 The installer requires the exact interactive confirmation:
