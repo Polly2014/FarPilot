@@ -805,7 +805,12 @@ function Invoke-FarPilotStartupTaskUpdate {
         }
         return
     }
-    $action = New-ScheduledTaskAction -Execute $Executable -Argument $arguments
+    $action = switch -CaseSensitive ($arguments) {
+        'run' { New-ScheduledTaskAction -Execute $Executable -Argument 'run' }
+        'run --native' { New-ScheduledTaskAction -Execute $Executable -Argument 'run --native' }
+        'host start' { New-ScheduledTaskAction -Execute $Executable -Argument 'host start' }
+        default { throw 'Unexpected FarPilot task arguments' }
+    }
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $currentUserSid
     $principal = New-ScheduledTaskPrincipal -UserId $currentUserSid -LogonType Interactive -RunLevel Limited
     $options = @{}
