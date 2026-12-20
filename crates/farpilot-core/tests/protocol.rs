@@ -15,6 +15,21 @@ fn control_frame_round_trips_with_explicit_version() {
 }
 
 #[test]
+fn native_check_does_not_accept_a_command_or_path() {
+    let mut frame = serde_json::to_value(ControlFrame::NativeCheck {
+        request_id: Uuid::new_v4(),
+    })
+    .unwrap();
+    frame["version"] = PROTOCOL_VERSION.into();
+    assert!(FrameCodec::decode_control(&serde_json::to_vec(&frame).unwrap()).is_ok());
+    frame["command"] = "untrusted".into();
+    assert_eq!(
+        FrameCodec::decode_control(&serde_json::to_vec(&frame).unwrap()),
+        Err(ProtocolError::InvalidControlFrame)
+    );
+}
+
+#[test]
 fn oversized_control_frame_is_rejected() {
     let bytes = vec![b'x'; MAX_CONTROL_FRAME_BYTES + 1];
 

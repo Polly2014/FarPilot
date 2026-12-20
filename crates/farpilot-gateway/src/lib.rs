@@ -7,6 +7,8 @@ pub mod config;
 pub mod health;
 pub mod host_ws;
 pub mod local_attach;
+#[cfg(unix)]
+pub mod native_ssh;
 pub mod pairing_http;
 pub mod pairing_page;
 pub mod store;

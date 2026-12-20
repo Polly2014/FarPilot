@@ -17,6 +17,7 @@ use tokio::sync::{Mutex as AsyncMutex, mpsc};
 #[test]
 fn authorized_key_is_restricted_to_one_validated_device_command() {
     let rendered = render_authorized_key(&AuthorizedDeviceKey {
+        native_host_id: None,
         device_id: "device_0123456789abcdef0123456789abcdef".into(),
         ssh_public_key: "ssh-ed25519 AAAATEST".into(),
     })
@@ -28,6 +29,7 @@ fn authorized_key_is_restricted_to_one_validated_device_command() {
     );
     assert_eq!(
         render_authorized_key(&AuthorizedDeviceKey {
+            native_host_id: None,
             device_id: "device_bad; touch /tmp/pwned".into(),
             ssh_public_key: "ssh-ed25519 AAAATEST".into(),
         }),
@@ -41,6 +43,7 @@ fn authorized_keys_writer_atomically_replaces_managed_file() {
     let path = directory.path().join("authorized_keys");
     std::fs::write(&path, "stale unmanaged line\n").unwrap();
     let keys = [AuthorizedDeviceKey {
+        native_host_id: None,
         device_id: "device_0123456789abcdef0123456789abcdef".into(),
         ssh_public_key: "ssh-ed25519 AAAATEST".into(),
     }];
@@ -118,6 +121,168 @@ impl AttachIo for FakeIo {
     async fn next_resize(&self) -> anyhow::Result<Option<(u16, u16)>> {
         Ok(self.resize.lock().await.recv().await)
     }
+}
+
+#[tokio::test]
+async fn explicit_native_target_never_selects_a_different_authorized_host() {
+    let store = GatewayStore::connect("sqlite::memory:").await.unwrap();
+    let device = store
+        .add_device("Lab", "ssh-ed25519 AAAATEST")
+        .await
+        .unwrap();
+    let a = store.enroll_host("A", b"host-a").await.unwrap();
+    let b = store.enroll_host("B", b"host-b").await.unwrap();
+    store.grant_device(&device.id, &a.id).await.unwrap();
+    let broker = SessionBroker::new(store);
+    let mut online = broker.register_host(&a.id).await;
+    let service = AttachService::new(broker);
+    let io = Arc::new(FakeIo {
+        input: AsyncMutex::new(mpsc::channel(1).1),
+        resize: AsyncMutex::new(mpsc::channel(1).1),
+        output: Arc::default(),
+    });
+    let result = service
+        .attach_host(&device.id, &b.id, io.clone(), 80, 24)
+        .await;
+    assert!(matches!(
+        result,
+        Err(farpilot_gateway::attach::AttachError::Broker(
+            farpilot_gateway::broker::BrokerError::Unauthorized
+        ))
+    ));
+    assert!(matches!(
+        online.try_recv(),
+        Err(mpsc::error::TryRecvError::Empty)
+    ));
+    assert!(io.output.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn explicit_target_skips_picker_with_two_authorized_hosts() {
+    let store = GatewayStore::connect("sqlite::memory:").await.unwrap();
+    let device = store
+        .add_device("Lab", "ssh-ed25519 AAAATEST")
+        .await
+        .unwrap();
+    let a = store.enroll_host("A", b"host-a").await.unwrap();
+    let b = store.enroll_host("B", b"host-b").await.unwrap();
+    for id in [&a.id, &b.id] {
+        store.grant_device(&device.id, id).await.unwrap();
+    }
+    let broker = SessionBroker::new(store);
+    let mut first = broker.register_host(&a.id).await;
+    let mut second = broker.register_host(&b.id).await;
+    let service = AttachService::new(broker);
+    let (input_tx, input_rx) = mpsc::channel(1);
+    let (_resize_tx, resize_rx) = mpsc::channel(1);
+    let output = Arc::new(Mutex::new(Vec::new()));
+    let io = Arc::new(FakeIo {
+        input: AsyncMutex::new(input_rx),
+        resize: AsyncMutex::new(resize_rx),
+        output: output.clone(),
+    });
+    let attach =
+        tokio::spawn(async move { service.attach_host(&device.id, &b.id, io, 80, 24).await });
+    let command = tokio::time::timeout(std::time::Duration::from_secs(2), second.recv())
+        .await
+        .unwrap();
+    assert!(matches!(
+        command,
+        Some(HostCommand::Control(ControlFrame::SessionOpen { .. }))
+    ));
+    assert!(matches!(
+        first.try_recv(),
+        Err(mpsc::error::TryRecvError::Empty)
+    ));
+    assert!(output.lock().unwrap().is_empty());
+    drop(input_tx);
+    attach.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn broken_native_client_releases_the_channel_without_requesting_a_pty() {
+    check_native_disconnect(false).await;
+}
+
+#[tokio::test]
+async fn revocation_closes_an_idle_native_stream() {
+    check_native_disconnect(true).await;
+}
+
+async fn check_native_disconnect(revoke: bool) {
+    struct BrokenInput(bool);
+    #[async_trait]
+    impl AttachIo for BrokenInput {
+        async fn read_input(&self) -> anyhow::Result<Option<Bytes>> {
+            if self.0 {
+                return std::future::pending().await;
+            }
+            anyhow::bail!("client disconnected")
+        }
+        async fn write_output(&self, _: &[u8]) -> anyhow::Result<()> {
+            panic!("unexpected native output")
+        }
+        async fn next_resize(&self) -> anyhow::Result<Option<(u16, u16)>> {
+            panic!("native streams have no PTY")
+        }
+    }
+    let store = GatewayStore::connect("sqlite::memory:").await.unwrap();
+    let device = store
+        .add_device("Lab", "ssh-ed25519 AAAATEST")
+        .await
+        .unwrap();
+    let host = store.enroll_host("Lab", b"test-host").await.unwrap();
+    store.grant_device(&device.id, &host.id).await.unwrap();
+    let broker = SessionBroker::new(store.clone());
+    let service = AttachService::new(broker.clone());
+    let mut registered = broker.register_bridge_host(&host.id).await;
+    let attach = service.attach_native(&device.id, &host.id, Arc::new(BrokenInput(revoke)));
+    tokio::pin!(attach);
+    let request = tokio::select! {
+        cmd = registered.recv() => cmd,
+        _ = &mut attach => panic!("missing readiness probe"),
+    };
+    let Some(HostCommand::Control(ControlFrame::NativeCheck { request_id })) = request else {
+        panic!("expected readiness probe")
+    };
+    registered
+        .send_control(ControlFrame::NativeResult {
+            request_id,
+            status: Some(farpilot_core::frame::NativeReport {
+                running: true,
+                client_bridge: true,
+                endpoint_compatible: true,
+                detached_server: true,
+                surface_interest: true,
+                health_check: true,
+            }),
+        })
+        .await
+        .unwrap();
+    let open = if revoke {
+        let open = tokio::select! {
+            cmd = registered.recv() => cmd.unwrap(),
+            _ = &mut attach => panic!("channel closed before revocation"),
+        };
+        store.revoke_device(&device.id).await.unwrap();
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_secs(5), attach)
+                .await
+                .unwrap()
+                .is_err()
+        );
+        open
+    } else {
+        assert!(attach.await.is_err());
+        registered.try_recv().unwrap()
+    };
+    let HostCommand::Control(ControlFrame::NativeOpen { channel_id, .. }) = open else {
+        panic!("expected native open")
+    };
+    assert_eq!(broker.counts().await, (1, 0));
+    assert!(
+        matches!(registered.try_recv(), Ok(HostCommand::Control(ControlFrame::SessionClose {channel_id: id, ..})) if id == channel_id)
+    );
 }
 
 #[tokio::test]

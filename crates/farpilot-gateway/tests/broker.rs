@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use farpilot_core::frame::NativeReport;
 use farpilot_core::frame::{ControlFrame, SessionCloseReason, TerminalFrame};
 use farpilot_core::limits::{MAX_CHANNELS_PER_HOST, MAX_PENDING_BYTES_PER_CHANNEL};
 use farpilot_gateway::broker::{AttachEvent, BrokerError, HostCommand, SessionBroker};
@@ -21,6 +22,195 @@ async fn authorized_broker() -> (
         .unwrap();
     store.grant_device(&device.id, &host.id).await.unwrap();
     (SessionBroker::new(store), host, device)
+}
+
+#[tokio::test]
+async fn native_open_never_falls_back_to_a_terminal() {
+    let (broker, host, device) = authorized_broker().await;
+    let mut legacy = broker.register_host(&host.id).await;
+    assert!(matches!(
+        broker.open_native(&device.id, &host.id).await,
+        Err(BrokerError::NativeUnsupported)
+    ));
+    assert!(legacy.try_recv().is_err());
+    let mut checks_only = broker.register_native_host(&host.id).await;
+    assert!(matches!(
+        broker.open_native(&device.id, &host.id).await,
+        Err(BrokerError::NativeUnsupported)
+    ));
+    assert!(checks_only.try_recv().is_err());
+    let mut bridge = broker.register_bridge_host(&host.id).await;
+    assert!(matches!(
+        broker.open_native("other", &host.id).await,
+        Err(BrokerError::Unauthorized)
+    ));
+    assert!(bridge.try_recv().is_err());
+    let terminal = broker.open(&device.id, &host.id, 80, 24).await.unwrap();
+    assert!(matches!(
+        bridge.recv().await,
+        Some(HostCommand::Control(ControlFrame::SessionOpen { .. }))
+    ));
+    drop(terminal);
+    let open = broker.open_native(&device.id, &host.id);
+    tokio::pin!(open);
+    let request = tokio::select! {
+        cmd = bridge.recv() => cmd,
+        _ = &mut open => panic!("missing preflight"),
+    };
+    let Some(HostCommand::Control(ControlFrame::NativeCheck { request_id })) = request else {
+        panic!("expected readiness probe")
+    };
+    bridge
+        .send_control(ControlFrame::NativeResult {
+            request_id,
+            status: None,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(open.await, Err(BrokerError::NativeUnavailable)));
+    assert!(bridge.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn native_probe_checks_grants_generation_and_request_id() {
+    let (broker, host, device) = authorized_broker().await;
+    let mut old = broker.register_host(&host.id).await;
+    assert_eq!(
+        broker.native_status("other", &host.id).await,
+        Err(BrokerError::Unauthorized)
+    );
+    assert_eq!(
+        broker.native_status(&device.id, &host.id).await,
+        Err(BrokerError::NativeUnsupported)
+    );
+    assert!(old.try_recv().is_err());
+    let mut registered = broker.register_native_host(&host.id).await;
+    let query = broker.native_status(&device.id, &host.id);
+    tokio::pin!(query);
+    let cmd = tokio::select! {
+        cmd = registered.recv() => cmd,
+        _ = &mut query => panic!("probe returned before Host response"),
+    };
+    let Some(HostCommand::Control(ControlFrame::NativeCheck { request_id })) = cmd else {
+        panic!("missing native check")
+    };
+    let report = NativeReport {
+        running: true,
+        client_bridge: true,
+        endpoint_compatible: true,
+        detached_server: true,
+        surface_interest: true,
+        health_check: true,
+    };
+    let reply = |id| ControlFrame::NativeResult {
+        request_id: id,
+        status: Some(report),
+    };
+    assert_eq!(
+        old.send_control(reply(request_id)).await,
+        Err(BrokerError::StaleHostGeneration)
+    );
+    assert_eq!(
+        registered.send_control(reply(uuid::Uuid::new_v4())).await,
+        Err(BrokerError::InvalidHostFrame)
+    );
+    assert_eq!(
+        broker.native_status(&device.id, &host.id).await,
+        Err(BrokerError::HostBusy)
+    );
+    registered.send_control(reply(request_id)).await.unwrap();
+    assert_eq!(query.await.unwrap(), report);
+    assert_eq!(broker.counts().await, (1, 0));
+}
+
+#[tokio::test]
+async fn replacement_cancels_pending_status_without_reusing_an_old_answer() {
+    let (broker, host, device) = authorized_broker().await;
+    let mut registered = broker.register_native_host(&host.id).await;
+    let query = broker.native_status(&device.id, &host.id);
+    tokio::pin!(query);
+    tokio::select! {
+        _ = registered.recv() => (),
+        _ = &mut query => panic!("probe returned before Host response"),
+    }
+    let _replacement = broker.register_host(&host.id).await;
+    assert_eq!(query.await, Err(BrokerError::HostOffline));
+}
+
+#[tokio::test]
+async fn native_probe_rechecks_authorization_before_releasing_the_answer() {
+    let store = GatewayStore::connect("sqlite::memory:").await.unwrap();
+    let host = store.enroll_host("Lab", b"test-host").await.unwrap();
+    let device = store
+        .add_device("Lab", "ssh-ed25519 AAAATEST")
+        .await
+        .unwrap();
+    store.grant_device(&device.id, &host.id).await.unwrap();
+    let broker = SessionBroker::new(store.clone());
+    let mut registered = broker.register_native_host(&host.id).await;
+    let query = broker.native_status(&device.id, &host.id);
+    tokio::pin!(query);
+    let cmd = tokio::select! {
+        cmd = registered.recv() => cmd,
+        _ = &mut query => panic!("unexpected early response"),
+    };
+    let Some(HostCommand::Control(ControlFrame::NativeCheck { request_id })) = cmd else {
+        panic!("missing native check")
+    };
+    store.revoke_device(&device.id).await.unwrap();
+    registered
+        .send_control(ControlFrame::NativeResult {
+            request_id,
+            status: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(query.await, Err(BrokerError::Unauthorized));
+}
+
+#[tokio::test]
+async fn timed_out_check_cannot_complete_the_next_probe() {
+    let (broker, host, device) = authorized_broker().await;
+    let mut registered = broker.register_native_host(&host.id).await;
+    let first = broker.native_status(&device.id, &host.id);
+    tokio::pin!(first);
+    let cmd = tokio::select! {
+        cmd = registered.recv() => cmd,
+        _ = &mut first => panic!("unexpected early response"),
+    };
+    let Some(HostCommand::Control(ControlFrame::NativeCheck { request_id: old })) = cmd else {
+        panic!("missing native check")
+    };
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(13)).await;
+    assert_eq!(first.await, Err(BrokerError::NativeTimeout));
+    tokio::time::resume();
+    let second = broker.native_status(&device.id, &host.id);
+    tokio::pin!(second);
+    let cmd = tokio::select! {
+        cmd = registered.recv() => cmd,
+        _ = &mut second => panic!("unexpected early response"),
+    };
+    let Some(HostCommand::Control(ControlFrame::NativeCheck { request_id })) = cmd else {
+        panic!("missing native check")
+    };
+    assert_eq!(
+        registered
+            .send_control(ControlFrame::NativeResult {
+                request_id: old,
+                status: None
+            })
+            .await,
+        Err(BrokerError::InvalidHostFrame)
+    );
+    registered
+        .send_control(ControlFrame::NativeResult {
+            request_id,
+            status: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(second.await, Err(BrokerError::NativeUnavailable));
 }
 
 #[tokio::test]

@@ -10,6 +10,7 @@ const FARPILOT_BINARY: &str = "/usr/local/bin/farpilot";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AuthorizedDeviceKey {
+    pub native_host_id: Option<String>,
     pub device_id: String,
     pub ssh_public_key: String,
 }
@@ -17,6 +18,18 @@ pub struct AuthorizedDeviceKey {
 pub fn render_authorized_key(key: &AuthorizedDeviceKey) -> Result<String, AuthorizedKeysError> {
     validate_device_id(&key.device_id)?;
     validate_public_key(&key.ssh_public_key)?;
+    if let Some(host) = &key.native_host_id {
+        if !host
+            .strip_prefix("host_")
+            .is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            return Err(AuthorizedKeysError::InvalidHostId);
+        }
+        return Ok(format!(
+            "restrict,command=\"{FARPILOT_BINARY} gateway native-ssh --device-id {} --host-id {host}\" {} FarPilot-{}",
+            key.device_id, key.ssh_public_key, key.device_id
+        ));
+    }
     Ok(format!(
         "restrict,pty,command=\"{FARPILOT_BINARY} gateway attach --device-id {}\" {} FarPilot-{}",
         key.device_id, key.ssh_public_key, key.device_id
@@ -77,6 +90,8 @@ fn validate_public_key(public_key: &str) -> Result<(), AuthorizedKeysError> {
 
 #[derive(Debug, Error)]
 pub enum AuthorizedKeysError {
+    #[error("Host ID is invalid")]
+    InvalidHostId,
     #[error("device ID is invalid")]
     InvalidDeviceId,
     #[error("SSH public key is invalid")]

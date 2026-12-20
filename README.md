@@ -12,6 +12,24 @@ Stage 0.5 Window A also passed live CRT, desktop keyboard, natural token expiry,
 
 One-command installers and the verified release workflow are implemented on `main`, but the short installer endpoints and first stable GitHub Release are not live until a signed Release is published and the reviewed Nginx routes are deployed.
 
+## Native Herdr Machine compatibility (experimental)
+
+`farpilot host native-check` checks the configured local Herdr client and running server. Without a Host configuration, it looks for `herdr` on PATH and checks `default`. It prints capability flags only and exits nonzero if a requirement is missing. It never starts or upgrades Herdr. A successful check is not proof of SSH connectivity or a remote Machine setup.
+
+The optional remote preflight is off by default. A Windows Host started with `FARPILOT_NATIVE_CHECK=1` advertises status support during the WebSocket upgrade. A Gateway operator with access to the **private local Gateway socket** can run `farpilot gateway native-check --device-id <device-id> --host-id <host-id>`. This is an operator diagnostic, not a public endpoint. The socket must remain owner-only: the caller supplies a device ID, not proof of device identity.
+
+The Gateway checks the grant before and after each request, accepts one outstanding probe per Host connection and times it out after 12 seconds. The Host inspects only its configured Herdr session. The reply contains six booleans, never terminal output, paths or session names. The request cannot specify a command or executable. An old Host, a disabled check, a stripped upgrade header, or a failed check is not a positive result. Ordinary PTY attachment does not require a probe.
+
+The experimental Host mode `FARPILOT_NATIVE_BRIDGE=1` includes readiness checks and additionally accepts a distinct native channel. Status-only mode does **not** enable it. The Gateway library checks the device grant, readiness and Host connection generation before opening the channel. The Host runs only its configured Herdr and session with `remote-client-bridge`, using binary pipes instead of ConPTY. Ordinary terminal requests still use ConPTY.
+
+The experimental `gateway native-ssh` command is a separate non-PTY forced command. Its device and Host IDs must be fixed by the trusted SSH key binding, never by the SSH client. It accepts only exact Herdr 0.9.5 discovery and bridge requests, never executes shell input, and exposes the configured session as a single virtual `default` endpoint. It requires a compatible running stable 0.9.5 client/server pair (protocol 22); it cannot install, restart or upgrade Herdr. Unknown requests fail closed. Terminal keys and automatic enrollment still use `gateway attach` and do not enable native access.
+
+For an approved test installation with matching Gateway and Host builds, use `farpilot host pair --native` to issue a five-minute, one-use invitation. Run the printed `farpilot pair --native` command on the Mac, verify the Gateway fingerprint independently, then use the printed `herdr machine add` command. Treat the invitation as a secret. Start the Host with native bridge support enabled before adding the Machine.
+
+Native pairing uses a separate key, SSH include and known-hosts file. This preview supports one native Host per Mac profile. The invitation fixes the Host and access mode; a key cannot switch modes or native Hosts. Existing invitations and device records stay terminal-only. Revocation is rechecked on active native channels every two seconds. The Gateway migration adds columns to the database; back it up before upgrading and do not use an older key writer against the upgraded database.
+
+The [macOS integration lab](tests/e2e/README.md#real-openssh-comparison) exercises the compiled entry over real loopback OpenSSH. It is not Windows or Azure acceptance; no deployed SSH key bindings are changed.
+
 ## Architecture
 
 ```text

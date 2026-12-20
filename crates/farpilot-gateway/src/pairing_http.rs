@@ -172,6 +172,13 @@ async fn pairing_page(
         }
     };
 
+    if preview.native {
+        return (
+            StatusCode::OK,
+            "Native Machine invitation: use farpilot pair --native with this URL on your Mac.",
+        )
+            .into_response();
+    }
     let expires_at_ms = match u64::try_from(preview.expires_at_ms) {
         Ok(expires_at_ms) => expires_at_ms,
         Err(_) => {
@@ -248,12 +255,15 @@ fn apply_browser_headers(headers: &mut HeaderMap, csp: HeaderValue) {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ClaimDeviceRequest {
+    #[serde(default)]
+    native: bool,
     device_name: String,
     ssh_public_key: String,
 }
 
 #[derive(Serialize)]
 struct ClaimDeviceResponse {
+    native: bool,
     device_id: String,
     host_id: String,
     ssh_host: String,
@@ -298,6 +308,9 @@ async fn claim_device(
         Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
     };
 
+    if preview.native != payload.native {
+        return error(StatusCode::CONFLICT, "pairing_mode_mismatch");
+    }
     match state
         .store
         .consume_pairing_token_and_add_device(
@@ -319,6 +332,7 @@ async fn claim_device(
             (
                 StatusCode::CREATED,
                 Json(ClaimDeviceResponse {
+                    native: preview.native,
                     device_id: device.id,
                     host_id: preview.host_id,
                     ssh_host: state.config.public_ssh_host.clone(),
@@ -333,6 +347,7 @@ async fn claim_device(
             state.record_failure(address);
             error(StatusCode::NOT_FOUND, "pairing_not_found")
         }
+        Err(StoreError::KeyBindingConflict) => error(StatusCode::CONFLICT, "key_binding_conflict"),
         Err(StoreError::DeviceRevoked) => error(StatusCode::FORBIDDEN, "device_revoked"),
         Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
     }
@@ -346,6 +361,7 @@ async fn sync_authorized_keys(state: &GatewayHttpState) -> Result<(), ()> {
         .map_err(|_| ())?
         .into_iter()
         .map(|device| AuthorizedDeviceKey {
+            native_host_id: device.native_host_id,
             device_id: device.id,
             ssh_public_key: device.ssh_public_key,
         })

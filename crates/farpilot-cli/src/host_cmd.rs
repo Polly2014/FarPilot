@@ -126,9 +126,10 @@ pub async fn setup(gateway: Url, enrollment_code: &str, name: &str) -> anyhow::R
     }
 }
 
-pub async fn pair() -> anyhow::Result<()> {
+pub async fn pair(native: bool) -> anyhow::Result<()> {
     #[cfg(not(windows))]
     {
+        let _ = native;
         anyhow::bail!("host pair currently requires native Windows")
     }
     #[cfg(windows)]
@@ -141,14 +142,18 @@ pub async fn pair() -> anyhow::Result<()> {
         let config = HostConfig::load(&data_dir.join("host.json"))?;
         let identity = FileIdentityStore::new(data_dir.join("host-identity.json"), DpapiProtector)
             .load_or_create()?;
-        let mut connection = HostClient::new(
+        let client = HostClient::new(
             config.gateway_wss()?.as_str(),
             config.host_id,
             identity,
             TransportSecurity::RequireTls,
-        )?
-        .connect_once()
-        .await?;
+        )?;
+        if native {
+            let invitation = client.create_native_pairing().await?;
+            println!("Mac: farpilot pair --native {}", invitation.pairing_url);
+            return Ok(());
+        }
+        let mut connection = client.connect_once().await?;
         let invitation = connection.create_pairing().await?;
         println!("Pairing URL: {}", invitation.pairing_url);
         println!("Expires at: {}", invitation.expires_at_ms);
@@ -237,6 +242,27 @@ pub fn status(json: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
+pub async fn native_check() -> anyhow::Result<()> {
+    let path = default_data_dir()?.join("host.json");
+    let target = if path.try_exists()? {
+        let config = HostConfig::load(&path)?;
+        anyhow::ensure!(
+            config.herdr_executable.is_absolute(),
+            "expected an absolute Herdr path"
+        );
+        farpilot_host::herdr::HerdrConfig::new(config.herdr_executable, config.herdr_session)?
+    } else {
+        farpilot_host::herdr::HerdrConfig::new("herdr".into(), Some("default".into()))?
+    };
+    let status = farpilot_host::native::inspect(&target).await?;
+    println!("{}", serde_json::to_string(&status)?);
+    anyhow::ensure!(
+        status.ready(),
+        "local Herdr is not ready for native Machine mode"
+    );
+    Ok(())
+}
+
 pub async fn start() -> anyhow::Result<()> {
     #[cfg(not(windows))]
     {
@@ -294,6 +320,13 @@ async fn start_windows(status_writer: Option<StatusWriter>) -> anyhow::Result<()
         identity,
         TransportSecurity::RequireTls,
     )?;
+    let client = if std::env::var("FARPILOT_NATIVE_BRIDGE").as_deref() == Ok("1") {
+        client.with_native_bridge()
+    } else if std::env::var("FARPILOT_NATIVE_CHECK").as_deref() == Ok("1") {
+        client.with_native_checks()
+    } else {
+        client
+    };
     let policy = ReconnectPolicy::default();
     let herdr = HerdrConfig::new(config.herdr_executable, config.herdr_session)?;
     let mut post_auth_attempt: u32 = 0;

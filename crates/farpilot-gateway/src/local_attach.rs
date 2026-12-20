@@ -1,6 +1,7 @@
 use std::io;
 
 use bytes::Bytes;
+use farpilot_core::frame::NativeReport;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -10,6 +11,19 @@ const MAX_LOCAL_FRAME_BYTES: usize = 256 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LocalAttachFrame {
+    NativeCheck {
+        device_id: String,
+        host_id: String,
+    },
+    NativeResult(NativeReport),
+    NativeDiscover {
+        device_id: String,
+        host_id: String,
+    },
+    NativeAttach {
+        device_id: String,
+        host_id: String,
+    },
     Hello {
         device_id: String,
         cols: u16,
@@ -32,6 +46,13 @@ struct HelloBody {
     device_id: String,
     cols: u16,
     rows: u16,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct CheckBody {
+    device_id: String,
+    host_id: String,
 }
 
 pub async fn write_frame<W>(writer: &mut W, frame: &LocalAttachFrame) -> io::Result<()>
@@ -108,6 +129,23 @@ fn encode(frame: &LocalAttachFrame) -> io::Result<(u8, Vec<u8>)> {
         LocalAttachFrame::Output(bytes) => Ok((5, bytes.to_vec())),
         LocalAttachFrame::Closed => Ok((6, Vec::new())),
         LocalAttachFrame::Error(message) => Ok((7, message.as_bytes().to_vec())),
+        LocalAttachFrame::NativeCheck { device_id, host_id }
+        | LocalAttachFrame::NativeDiscover { device_id, host_id }
+        | LocalAttachFrame::NativeAttach { device_id, host_id } => Ok((
+            match frame {
+                LocalAttachFrame::NativeDiscover { .. } => 10,
+                LocalAttachFrame::NativeAttach { .. } => 11,
+                _ => 8,
+            },
+            serde_json::to_vec(&CheckBody {
+                device_id: device_id.clone(),
+                host_id: host_id.clone(),
+            })
+            .map_err(invalid_data)?,
+        )),
+        LocalAttachFrame::NativeResult(status) => {
+            Ok((9, serde_json::to_vec(status).map_err(invalid_data)?))
+        }
     }
 }
 
@@ -132,6 +170,18 @@ fn decode(kind: u8, payload: Vec<u8>) -> io::Result<LocalAttachFrame> {
         7 => String::from_utf8(payload)
             .map(LocalAttachFrame::Error)
             .map_err(invalid_data),
+        8 | 10 | 11 => {
+            let CheckBody { device_id, host_id } =
+                serde_json::from_slice(&payload).map_err(invalid_data)?;
+            Ok(match kind {
+                10 => LocalAttachFrame::NativeDiscover { device_id, host_id },
+                11 => LocalAttachFrame::NativeAttach { device_id, host_id },
+                _ => LocalAttachFrame::NativeCheck { device_id, host_id },
+            })
+        }
+        9 => Ok(LocalAttachFrame::NativeResult(
+            serde_json::from_slice(&payload).map_err(invalid_data)?,
+        )),
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "invalid local attach frame",
@@ -166,13 +216,26 @@ mod unix_server {
     }
 
     async fn handle_connection(stream: UnixStream, service: AttachService) -> io::Result<()> {
-        let (mut reader, writer) = stream.into_split();
-        let Some(LocalAttachFrame::Hello {
-            device_id,
-            cols,
-            rows,
-        }) = read_frame(&mut reader).await?
-        else {
+        let (mut reader, mut writer) = stream.into_split();
+        let first = read_frame(&mut reader).await?;
+        if let Some(
+            LocalAttachFrame::NativeCheck { device_id, host_id }
+            | LocalAttachFrame::NativeDiscover { device_id, host_id },
+        ) = &first
+        {
+            let status = if matches!(first, Some(LocalAttachFrame::NativeDiscover { .. })) {
+                service.bridge_status(device_id, host_id).await
+            } else {
+                service.native_status(device_id, host_id).await
+            };
+            let response = match status {
+                Ok(status) => LocalAttachFrame::NativeResult(status),
+                Err(error) => LocalAttachFrame::Error(error.to_string()),
+            };
+            return write_frame(&mut writer, &response).await;
+        }
+        let native = matches!(first, Some(LocalAttachFrame::NativeAttach { .. }));
+        if !native && !matches!(first, Some(LocalAttachFrame::Hello { .. })) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "local attach connection must start with Hello",
@@ -194,7 +257,7 @@ mod unix_server {
                             break;
                         }
                     }
-                    LocalAttachFrame::Resize { cols, rows } => {
+                    LocalAttachFrame::Resize { cols, rows } if !native => {
                         if resize_tx.send(Some((cols, rows))).await.is_err() {
                             break;
                         }
@@ -214,7 +277,17 @@ mod unix_server {
             Ok::<(), io::Error>(())
         });
 
-        let result = service.attach_device(&device_id, io, cols, rows).await;
+        let result = match first {
+            Some(LocalAttachFrame::Hello {
+                device_id,
+                cols,
+                rows,
+            }) => service.attach_device(&device_id, io, cols, rows).await,
+            Some(LocalAttachFrame::NativeAttach { device_id, host_id }) => {
+                service.attach_native(&device_id, &host_id, io).await
+            }
+            _ => unreachable!("validated initial frame"),
+        };
         let final_frame = match result {
             Ok(()) => LocalAttachFrame::Closed,
             Err(error) => LocalAttachFrame::Error(error.to_string()),

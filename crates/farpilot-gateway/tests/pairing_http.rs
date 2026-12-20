@@ -151,6 +151,58 @@ async fn host_enrollment_token_is_single_use() {
 }
 
 #[tokio::test]
+async fn native_invitation_pins_one_host_and_never_converts_a_terminal_key() {
+    let (app, store, path) = test_app().await;
+    let a = store.enroll_host("A", b"a").await.unwrap();
+    let b = store.enroll_host("B", b"b").await.unwrap();
+    let issue =
+        |host: &str| PairingToken::generate(host, SystemTime::now(), Duration::from_secs(60));
+    let token = issue(&a.id);
+    store
+        .insert_native_pairing_token(token.record())
+        .await
+        .unwrap();
+    let claim = |token: &PairingToken, native| {
+        app.clone().oneshot(request(
+        "POST", &format!("/v1/pair/{}/claim", token.secret()),
+        Body::from(json!({"device_name":"lab", "native":native, "ssh_public_key":ssh_ed25519_key("test")}).to_string()),
+    ))
+    };
+    assert_eq!(
+        claim(&token, false).await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+    let response = claim(&token, true).await.unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let body = response_json(response).await;
+    let id = body["device_id"].as_str().unwrap();
+    let keys = std::fs::read_to_string(&path).unwrap();
+    assert!(keys.starts_with(&format!("restrict,command=\"/usr/local/bin/farpilot gateway native-ssh --device-id {id} --host-id {}\" ", a.id)));
+    assert_eq!(
+        claim(&token, true).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    let other = issue(&b.id);
+    store
+        .insert_native_pairing_token(other.record())
+        .await
+        .unwrap();
+    assert_eq!(
+        claim(&other, true).await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+    let normal = issue(&a.id);
+    store.insert_pairing_token(normal.record()).await.unwrap();
+    assert_eq!(
+        claim(&normal, false).await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+    assert!(!store.device_can_access(id, &b.id).await.unwrap());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), keys);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[tokio::test]
 async fn valid_pairing_page_and_claim_normalize_the_ssh_key() {
     let (app, store, authorized_keys) = test_app().await;
     let host = store

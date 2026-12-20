@@ -5,6 +5,36 @@ fn farpilot() -> Command {
 }
 
 #[test]
+#[cfg(unix)]
+fn native_ssh_rejects_unknown_requests_before_connecting() {
+    for request in [
+        "",
+        "remote-client-bridge",
+        "echo remote-client-bridge; id",
+        "/bin/sh -s",
+    ] {
+        let output = farpilot()
+            .args([
+                "gateway",
+                "native-ssh",
+                "--device-id",
+                "device_lab",
+                "--host-id",
+                "host_lab",
+                "--socket",
+                "/nonexistent/test.sock",
+            ])
+            .env("SSH_ORIGINAL_COMMAND", request)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("unsupported Herdr request"));
+    }
+}
+
+#[test]
 fn planned_command_surface_is_present() {
     for args in [
         vec!["host", "setup", "--help"],
@@ -12,7 +42,10 @@ fn planned_command_surface_is_present() {
         vec!["host", "run-managed", "--help"],
         vec!["host", "pair", "--help"],
         vec!["host", "status", "--help"],
+        vec!["host", "native-check", "--help"],
         vec!["gateway", "serve", "--help"],
+        #[cfg(unix)]
+        vec!["gateway", "native-check", "--help"],
         vec!["gateway", "enrollment", "create", "--help"],
         vec!["gateway", "attach", "--help"],
         vec!["pair", "--help"],

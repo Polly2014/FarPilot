@@ -121,6 +121,8 @@ For a custom directory, replace the path with the exact reviewed managed binary 
 
 ### Review pairing material
 
+If you used experimental native pairing, revoke that device separately. Review `~/.ssh/farpilot_native_ed25519`, its `.pub` file, `~/.ssh/farpilot_native_known_hosts`, `~/.ssh/farpilot_native_config` and the corresponding `Include` in `~/.ssh/config`. These are independent of the terminal profile below.
+
 The Mac pairing flow can create these exact paths:
 
 ```text

@@ -8,6 +8,8 @@ use url::Url;
 
 #[derive(Deserialize)]
 struct ClaimResponse {
+    #[serde(default)]
+    native: bool,
     device_id: String,
     host_id: String,
     ssh_host: String,
@@ -16,28 +18,55 @@ struct ClaimResponse {
     ssh_host_fingerprint: String,
 }
 
-pub async fn pair(code_or_url: &str) -> anyhow::Result<()> {
+pub async fn pair(code_or_url: &str, native: bool) -> anyhow::Result<()> {
     let claim_url = claim_url(code_or_url)?;
     let ssh_dir = home_dir()?.join(".ssh");
     fs::create_dir_all(&ssh_dir)?;
-    let key_path = ssh_dir.join("farpilot_ed25519");
+    let key_path = ssh_dir.join(if native {
+        "farpilot_native_ed25519"
+    } else {
+        "farpilot_ed25519"
+    });
     ensure_key(&key_path)?;
     let public_key = fs::read_to_string(key_path.with_extension("pub"))?;
     let device_name = std::env::var("HOSTNAME")
         .or_else(|_| std::env::var("COMPUTERNAME"))
         .unwrap_or_else(|_| "FarPilot client".into());
+    let mut payload = serde_json::json!({
+        "device_name": device_name,
+        "ssh_public_key": public_key,
+    });
+    if native {
+        payload["native"] = true.into();
+    }
     let response = reqwest::Client::new()
         .post(claim_url)
-        .json(&serde_json::json!({
-            "device_name": device_name,
-            "ssh_public_key": public_key,
-        }))
+        .json(&payload)
         .send()
-        .await?;
+        .await
+        .map_err(reqwest::Error::without_url)?;
+    if response.status() == reqwest::StatusCode::CONFLICT {
+        anyhow::bail!("pairing mode mismatch or key already bound to another Host")
+    }
     if !response.status().is_success() {
         anyhow::bail!("pairing failed with status {}", response.status());
     }
-    let claim: ClaimResponse = response.json().await?;
+    let claim: ClaimResponse = response.json().await.map_err(reqwest::Error::without_url)?;
+    anyhow::ensure!(native == claim.native, "unexpected pairing mode");
+    anyhow::ensure!(
+        claim
+            .host_id
+            .strip_prefix("host_")
+            .is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+            && claim.ssh_username == "farpilot"
+            && !claim.ssh_host.starts_with('-')
+            && !claim.ssh_host.is_empty()
+            && claim
+                .ssh_host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b".-:".contains(&b)),
+        "invalid Gateway SSH profile"
+    );
     println!("Gateway: {}:{}", claim.ssh_host, claim.ssh_port);
     println!("SSH fingerprint: {}", claim.ssh_host_fingerprint);
     print!("Write the verified FarPilot SSH profile? [y/N] ");
@@ -49,6 +78,13 @@ pub async fn pair(code_or_url: &str) -> anyhow::Result<()> {
     }
     verify_and_store_host_key(&claim, &ssh_dir)?;
     write_ssh_profile(&claim, &key_path, &ssh_dir)?;
+    if native {
+        println!(
+            "Add Machine: herdr machine add farpilot-native-{} --label DevBox",
+            claim.host_id
+        );
+        return Ok(());
+    }
     println!(
         "Paired device {}. Connect with: ssh farpilot-{}",
         claim.device_id, claim.host_id
@@ -94,6 +130,14 @@ fn ensure_key(path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn known_hosts(claim: &ClaimResponse, ssh_dir: &Path) -> PathBuf {
+    ssh_dir.join(if claim.native {
+        "farpilot_native_known_hosts"
+    } else {
+        "farpilot_known_hosts"
+    })
+}
+
 fn verify_and_store_host_key(claim: &ClaimResponse, ssh_dir: &Path) -> anyhow::Result<()> {
     let scan = Command::new("ssh-keyscan")
         .args(["-p", &claim.ssh_port.to_string(), &claim.ssh_host])
@@ -101,37 +145,56 @@ fn verify_and_store_host_key(claim: &ClaimResponse, ssh_dir: &Path) -> anyhow::R
     if !scan.status.success() || scan.stdout.is_empty() {
         anyhow::bail!("ssh-keyscan failed")
     }
-    let fingerprint = Command::new("ssh-keygen")
-        .args(["-lf", "-"])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .spawn();
-    let mut child = fingerprint?;
-    child.stdin.take().unwrap().write_all(&scan.stdout)?;
-    let output = child.wait_with_output()?;
-    let observed = String::from_utf8_lossy(&output.stdout);
-    if !observed.contains(&claim.ssh_host_fingerprint) {
-        anyhow::bail!("Gateway SSH fingerprint does not match the pairing response")
+    for line in std::str::from_utf8(&scan.stdout)?
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+    {
+        let fingerprint = Command::new("ssh-keygen")
+            .args(["-lf", "-"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn();
+        let mut child = fingerprint?;
+        writeln!(child.stdin.take().unwrap(), "{line}")?;
+        let output = child.wait_with_output()?;
+        let observed = String::from_utf8_lossy(&output.stdout);
+        if output.status.success()
+            && observed.split_whitespace().nth(1) == Some(claim.ssh_host_fingerprint.as_str())
+        {
+            fs::write(known_hosts(claim, ssh_dir), format!("{line}\n"))?;
+            return Ok(());
+        }
     }
-    fs::write(ssh_dir.join("farpilot_known_hosts"), scan.stdout)?;
-    Ok(())
+    anyhow::bail!("Gateway SSH fingerprint does not match the pairing response")
 }
 
 fn write_ssh_profile(claim: &ClaimResponse, key_path: &Path, ssh_dir: &Path) -> anyhow::Result<()> {
-    let alias = format!("farpilot-{}", claim.host_id);
+    let alias = if claim.native {
+        format!("farpilot-native-{}", claim.host_id)
+    } else {
+        format!("farpilot-{}", claim.host_id)
+    };
     let profile = format!(
         "Host {alias}\n  HostName {}\n  Port {}\n  User {}\n  IdentityFile {}\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n  UserKnownHostsFile {}\n",
         claim.ssh_host,
         claim.ssh_port,
         claim.ssh_username,
         key_path.display(),
-        ssh_dir.join("farpilot_known_hosts").display(),
+        known_hosts(claim, ssh_dir).display(),
     );
-    let include_path = ssh_dir.join("farpilot_config");
+    let include_path = ssh_dir.join(if claim.native {
+        "farpilot_native_config"
+    } else {
+        "farpilot_config"
+    });
     fs::write(&include_path, profile)?;
     let main_config = ssh_dir.join("config");
     let include = format!("Include {}", include_path.display());
-    let existing = fs::read_to_string(&main_config).unwrap_or_default();
+    let existing = match fs::read_to_string(&main_config) {
+        Ok(value) => value,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e.into()),
+    };
     fs::write(main_config, config_with_global_include(&existing, &include))?;
     Ok(())
 }
@@ -159,6 +222,39 @@ fn home_dir() -> anyhow::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::config_with_global_include;
+
+    #[test]
+    fn native_profile_preserves_terminal_identity_and_include() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let mut claim = super::ClaimResponse {
+            native: false,
+            host_id: "host_test".into(),
+            device_id: "device_test".into(),
+            ssh_host: "gateway.example.com".into(),
+            ssh_username: "farpilot".into(),
+            ssh_port: 22,
+            ssh_host_fingerprint: "SHA256:test".into(),
+        };
+        super::write_ssh_profile(&claim, &home.join("terminal"), home).unwrap();
+        let terminal = std::fs::read_to_string(home.join("farpilot_config")).unwrap();
+        claim.native = true;
+        super::write_ssh_profile(&claim, &home.join("native"), home).unwrap();
+        assert_eq!(
+            terminal,
+            std::fs::read_to_string(home.join("farpilot_config")).unwrap()
+        );
+        let profile = std::fs::read_to_string(home.join("farpilot_native_config")).unwrap();
+        assert!(profile.contains("Host farpilot-native-host_test\n"));
+        assert!(profile.contains("farpilot_native_known_hosts"));
+        assert_eq!(
+            std::fs::read_to_string(home.join("config"))
+                .unwrap()
+                .matches("Include ")
+                .count(),
+            2
+        );
+    }
 
     #[test]
     fn farpilot_include_is_global_and_idempotent() {

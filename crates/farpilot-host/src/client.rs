@@ -3,13 +3,16 @@ use std::fmt;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use bytes::Bytes;
-use farpilot_core::frame::{ControlFrame, FrameCodec, SessionCloseReason};
+use farpilot_core::frame::{
+    ControlFrame, FrameCodec, NATIVE_BRIDGE_VALUE, NativeSupport, SessionCloseReason,
+};
 use farpilot_core::identity::HostIdentity;
 use farpilot_core::limits::MAX_CHANNELS_PER_HOST;
 use futures_util::{SinkExt, StreamExt};
 use thiserror::Error;
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 use url::Url;
 
@@ -28,6 +31,7 @@ pub struct HostClient {
     url: Url,
     host_id: String,
     identity: HostIdentity,
+    native: NativeSupport,
 }
 
 impl HostClient {
@@ -56,11 +60,52 @@ impl HostClient {
             url,
             host_id,
             identity,
+            native: NativeSupport::Disabled,
         })
     }
 
+    pub fn with_native_checks(mut self) -> Self {
+        self.native = NativeSupport::Check;
+        self
+    }
+
+    pub fn with_native_bridge(mut self) -> Self {
+        self.native = NativeSupport::Bridge;
+        self
+    }
+
     pub async fn connect_once(&self) -> Result<AuthenticatedHostConnection, ConnectionError> {
-        let (mut socket, _) = connect_async(self.url.as_str())
+        self.connect(false).await
+    }
+
+    pub async fn create_native_pairing(&self) -> Result<PairingInvitation, ConnectionError> {
+        let mut connection = self.connect(true).await?;
+        connection.request_pairing(true).await
+    }
+
+    async fn connect(&self, pairing: bool) -> Result<AuthenticatedHostConnection, ConnectionError> {
+        let mut request = self
+            .url
+            .as_str()
+            .into_client_request()
+            .map_err(|_| ConnectionError::permanent("invalid Gateway request"))?;
+        if pairing {
+            request.headers_mut().insert(
+                farpilot_core::frame::NATIVE_PAIR_HEADER,
+                "1".parse().unwrap(),
+            );
+        } else if self.native != NativeSupport::Disabled {
+            let value = if self.native == NativeSupport::Bridge {
+                NATIVE_BRIDGE_VALUE
+            } else {
+                "1"
+            };
+            request.headers_mut().insert(
+                farpilot_core::frame::NATIVE_CHECK_HEADER,
+                value.parse().unwrap(),
+            );
+        }
+        let (mut socket, _) = connect_async(request)
             .await
             .map_err(|error| ConnectionError::transient(error.to_string()))?;
         send_control(
@@ -98,6 +143,7 @@ impl HostClient {
             ControlFrame::HostReady { host_id } if host_id == self.host_id => {
                 Ok(AuthenticatedHostConnection {
                     host_id: self.host_id.clone(),
+                    native: self.native,
                     socket,
                 })
             }
@@ -136,6 +182,7 @@ pub struct PairingInvitation {
 
 pub struct AuthenticatedHostConnection {
     host_id: String,
+    native: NativeSupport,
     socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
 }
 
@@ -145,12 +192,20 @@ impl AuthenticatedHostConnection {
     }
 
     pub async fn create_pairing(&mut self) -> Result<PairingInvitation, ConnectionError> {
+        self.request_pairing(false).await
+    }
+
+    async fn request_pairing(
+        &mut self,
+        native: bool,
+    ) -> Result<PairingInvitation, ConnectionError> {
         let request_id = uuid::Uuid::new_v4();
-        send_control(
-            &mut self.socket,
-            &ControlFrame::PairingCreate { request_id },
-        )
-        .await?;
+        let frame = if native {
+            ControlFrame::NativePairingCreate { request_id }
+        } else {
+            ControlFrame::PairingCreate { request_id }
+        };
+        send_control(&mut self.socket, &frame).await?;
         match receive_control(&mut self.socket).await? {
             ControlFrame::PairingCreated {
                 request_id: response_id,
@@ -182,6 +237,7 @@ impl AuthenticatedHostConnection {
         let (runtime_tx, mut runtime_rx) = tokio::sync::mpsc::channel(64);
         let (mut sink, mut stream) = self.socket.split();
         let mut session_tasks = tokio::task::JoinSet::new();
+        let mut checks = tokio::task::JoinSet::new();
         let result: Result<(), ConnectionError> = async {
             loop {
                 tokio::select! {
@@ -193,13 +249,38 @@ impl AuthenticatedHostConnection {
                                 let frame = FrameCodec::decode_control(text.as_bytes())
                                     .map_err(|error| ConnectionError::permanent(error.to_string()))?;
                                 match frame {
-                                    ControlFrame::SessionOpen { channel_id, cols, rows, .. } => {
+                                    ControlFrame::NativeCheck {request_id} if self.native != NativeSupport::Disabled => {
+                                        if checks.is_empty() {
+                                            let target = config.clone();
+                                            let bridge = self.native == NativeSupport::Bridge;
+                                            checks.spawn(async move {
+                                                let status = if bridge {
+                                                    crate::native::inspect_bridge(&target).await
+                                                } else {
+                                                    crate::native::inspect(&target).await
+                                                }.ok().map(|s| s.0);
+                                                ControlFrame::NativeResult {request_id, status}
+                                            });
+                                        } else {
+                                            send_sink_control(&mut sink, &ControlFrame::NativeResult {request_id,status:None}).await?;
+                                        }
+                                    }
+                                    ControlFrame::NativeOpen { channel_id, .. } if self.native != NativeSupport::Bridge => {
+                                        send_sink_control(&mut sink, &ControlFrame::SessionRefused {
+                                            channel_id, reason: farpilot_core::frame::SessionRefusalReason::Unsupported,
+                                        }).await?;
+                                    }
+                                    ControlFrame::SessionOpen { channel_id, .. } | ControlFrame::NativeOpen { channel_id, .. } => {
+                                        let (factory, launch) = if let ControlFrame::SessionOpen {cols, rows, ..} = frame {
+                                            (factory.clone(), config.launch(cols, rows))
+                                        } else {
+                                            let bridge: std::sync::Arc<dyn PtyFactory> = std::sync::Arc::new(crate::native::BridgeFactory);
+                                            (bridge, config.launch(0, 0))
+                                        };
                                         match registry.open(channel_id).await {
                                             Ok(handle) => {
                                                 send_sink_control(&mut sink, &ControlFrame::SessionOpened { channel_id }).await?;
-                                                let factory = factory.clone();
                                                 let registry = registry.clone();
-                                                let config = config.clone();
                                                 let runtime_tx = runtime_tx.clone();
                                                 session_tasks.spawn(async move {
                                                     let (output_tx, mut output_rx) = tokio::sync::mpsc::channel(16);
@@ -213,7 +294,7 @@ impl AuthenticatedHostConnection {
                                                             }
                                                         }
                                                     });
-                                                    let result = drive_session(factory, config.launch(cols, rows), handle, output_tx).await;
+                                                    let result = drive_session(factory, launch, handle, output_tx).await;
                                                     forward.abort();
                                                     registry.finish(channel_id).await;
                                                     let exit_code = result.as_ref().map(|_| 0).unwrap_or(1);
@@ -264,6 +345,10 @@ impl AuthenticatedHostConnection {
                             Message::Close(_) => return Ok(()),
                             _ => {}
                         }
+                    }
+                    Some(completed) = checks.join_next(), if !checks.is_empty() => {
+                        let response = completed.map_err(|_| ConnectionError::transient("native check interrupted"))?;
+                        send_sink_control(&mut sink, &response).await?;
                     }
                     event = runtime_rx.recv() => {
                         match event {

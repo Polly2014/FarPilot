@@ -2,10 +2,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use farpilot_core::frame::{SessionCloseReason, SessionRefusalReason};
+use farpilot_core::frame::{NativeReport, SessionCloseReason, SessionRefusalReason};
 use thiserror::Error;
 
-use crate::broker::{AttachEvent, BrokerError, SessionBroker};
+use crate::broker::{AttachEvent, AttachHandle, BrokerError, SessionBroker};
 use crate::store::HostRecord;
 
 #[async_trait]
@@ -25,6 +25,30 @@ impl AttachService {
         Self { broker }
     }
 
+    pub async fn native_status(
+        &self,
+        device_id: &str,
+        host_id: &str,
+    ) -> Result<NativeReport, BrokerError> {
+        self.broker.native_status(device_id, host_id).await
+    }
+
+    pub(crate) async fn bridge_status(
+        &self,
+        device_id: &str,
+        host_id: &str,
+    ) -> Result<NativeReport, BrokerError> {
+        Ok(self
+            .broker
+            .probe(
+                device_id,
+                host_id,
+                farpilot_core::frame::NativeSupport::Bridge,
+            )
+            .await?
+            .0)
+    }
+
     pub async fn attach_device(
         &self,
         device_id: &str,
@@ -34,8 +58,64 @@ impl AttachService {
     ) -> Result<(), AttachError> {
         let hosts = self.broker.available_hosts_for_device(device_id).await?;
         let host = select_host(&hosts, io.as_ref()).await?;
-        let mut handle = self.broker.open(device_id, &host.id, cols, rows).await?;
+        self.attach_host(device_id, &host.id, io, cols, rows).await
+    }
 
+    /// A protocol stream must never contain a host picker or fall back to a different host.
+    pub async fn attach_host(
+        &self,
+        device_id: &str,
+        host_id: &str,
+        io: Arc<dyn AttachIo>,
+        cols: u16,
+        rows: u16,
+    ) -> Result<(), AttachError> {
+        let mut handle = self.broker.open(device_id, host_id, cols, rows).await?;
+        Self::relay(&mut handle, io, true).await
+    }
+
+    pub async fn attach_native(
+        &self,
+        device_id: &str,
+        host_id: &str,
+        io: Arc<dyn AttachIo>,
+    ) -> Result<(), AttachError> {
+        let mut handle = self.broker.open_native(device_id, host_id).await?;
+        let monitor = async {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                if let Err(error) = self.broker.check_grant(device_id, host_id).await {
+                    return error;
+                }
+            }
+        };
+        tokio::select! {
+            result = Self::relay(&mut handle, io, false) => result,
+            error = monitor => {
+                let _ = handle.close(SessionCloseReason::ClientClosed).await;
+                Err(error.into())
+            }
+        }
+    }
+
+    async fn relay(
+        handle: &mut AttachHandle,
+        io: Arc<dyn AttachIo>,
+        terminal: bool,
+    ) -> Result<(), AttachError> {
+        let result = Self::forward(handle, io.as_ref(), terminal).await;
+        if matches!(result, Err(AttachError::Io(_) | AttachError::Broker(_))) {
+            // Preserve the original failure if the Host has already removed the channel.
+            let _ = handle.close(SessionCloseReason::ClientClosed).await;
+        }
+        result
+    }
+
+    async fn forward(
+        handle: &mut AttachHandle,
+        io: &dyn AttachIo,
+        terminal: bool,
+    ) -> Result<(), AttachError> {
         loop {
             tokio::select! {
                 input = io.read_input() => {
@@ -47,7 +127,7 @@ impl AttachService {
                         }
                     }
                 }
-                resize = io.next_resize() => {
+                resize = io.next_resize(), if terminal => {
                     if let Some((cols, rows)) = resize? {
                         handle.resize(cols, rows).await?;
                     }

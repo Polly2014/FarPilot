@@ -34,7 +34,11 @@ enum Command {
         command: GatewayCommand,
     },
     /// Pair this client using a short code or pairing URL.
-    Pair { code_or_url: String },
+    Pair {
+        code_or_url: String,
+        #[arg(long)]
+        native: bool,
+    },
     /// List paired client devices.
     Devices,
     /// Revoke one paired client device.
@@ -58,6 +62,8 @@ enum HostCommand {
     },
     /// Start the outbound Host connection loop.
     Start,
+    /// Inspect the configured local Herdr session without starting or updating it.
+    NativeCheck,
     /// Internal runner-managed Host connection loop.
     #[command(hide = true)]
     RunManaged {
@@ -67,7 +73,10 @@ enum HostCommand {
         event_log: PathBuf,
     },
     /// Create a new five-minute client pairing invitation.
-    Pair,
+    Pair {
+        #[arg(long)]
+        native: bool,
+    },
     /// Show local Host and Gateway connection status.
     Status {
         #[arg(long)]
@@ -77,6 +86,30 @@ enum HostCommand {
 
 #[derive(Debug, Subcommand)]
 enum GatewayCommand {
+    /// Restricted non-PTY SSH entry for one device and one Host.
+    #[cfg(unix)]
+    NativeSsh {
+        #[arg(long)]
+        device_id: String,
+        #[arg(long)]
+        host_id: String,
+        #[arg(long, default_value = "/run/farpilot/gateway.sock")]
+        socket: PathBuf,
+    },
+    /// Query an authorized Host's native readiness over the private Gateway socket.
+    #[cfg(unix)]
+    NativeCheck {
+        #[arg(long)]
+        device_id: String,
+        #[arg(long)]
+        host_id: String,
+        #[arg(
+            long,
+            env = "FARPILOT_GATEWAY_SOCKET",
+            default_value = "/run/farpilot/gateway.sock"
+        )]
+        socket: PathBuf,
+    },
     /// Start HTTP/WSS and local Attach services.
     Serve {
         #[arg(long, default_value = "127.0.0.1:8787")]
@@ -133,6 +166,9 @@ async fn main() -> anyhow::Result<()> {
             command: HostCommand::Start,
         } => host_cmd::start().await,
         Command::Host {
+            command: HostCommand::NativeCheck,
+        } => host_cmd::native_check().await,
+        Command::Host {
             command:
                 HostCommand::RunManaged {
                     status_file,
@@ -140,11 +176,29 @@ async fn main() -> anyhow::Result<()> {
                 },
         } => host_cmd::run_managed(status_file, event_log).await,
         Command::Host {
-            command: HostCommand::Pair,
-        } => host_cmd::pair().await,
+            command: HostCommand::Pair { native },
+        } => host_cmd::pair(native).await,
         Command::Host {
             command: HostCommand::Status { json },
         } => host_cmd::status(json),
+        #[cfg(unix)]
+        Command::Gateway {
+            command:
+                GatewayCommand::NativeSsh {
+                    device_id,
+                    host_id,
+                    socket,
+                },
+        } => farpilot_gateway::native_ssh::run(device_id, host_id, &socket).await,
+        #[cfg(unix)]
+        Command::Gateway {
+            command:
+                GatewayCommand::NativeCheck {
+                    device_id,
+                    host_id,
+                    socket,
+                },
+        } => gateway_cmd::native_check(device_id, host_id, &socket).await,
         Command::Gateway {
             command: GatewayCommand::Attach { device_id, socket },
         } => gateway_cmd::run_attach(&device_id, &socket).await,
@@ -167,7 +221,10 @@ async fn main() -> anyhow::Result<()> {
             println!("{}", gateway_cmd::create_enrollment(&database_url).await?);
             Ok(())
         }
-        Command::Pair { code_or_url } => pair_cmd::pair(&code_or_url).await,
+        Command::Pair {
+            code_or_url,
+            native,
+        } => pair_cmd::pair(&code_or_url, native).await,
         Command::Devices => device_cmd::list().await,
         Command::Revoke { device_id, yes } => device_cmd::revoke(&device_id, yes).await,
     }

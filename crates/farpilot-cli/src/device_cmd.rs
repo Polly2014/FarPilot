@@ -115,6 +115,7 @@ async fn rewrite_authorized_keys(store: &GatewayStore) -> anyhow::Result<()> {
         .await?
         .into_iter()
         .map(|device| AuthorizedDeviceKey {
+            native_host_id: device.native_host_id,
             device_id: device.id,
             ssh_public_key: device.ssh_public_key,
         })
