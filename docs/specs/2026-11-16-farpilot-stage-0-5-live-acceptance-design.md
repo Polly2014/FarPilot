@@ -8,7 +8,7 @@
 
 FarPilot will pause code-signing work and complete a bounded **Stage 0.5 Live Acceptance** milestone before adding product features or pursuing community growth.
 
-The milestone has one purpose: convert every important self-use path that is not blocked by code signing from automated or synthetic evidence into sanitized evidence from Polly's real Windows DevBox, Azure Gateway, Mac, and iPhone.
+The milestone compares automated tests with sanitized field evidence from a Windows Host, Linux Gateway, Mac and iPhone, excluding cases blocked by code signing.
 
 The work runs in two separately authorized maintenance windows:
 

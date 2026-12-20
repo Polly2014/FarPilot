@@ -13,11 +13,11 @@ async fn authorized_broker() -> (
 ) {
     let store = GatewayStore::connect("sqlite::memory:").await.unwrap();
     let host = store
-        .enroll_host("Company DevBox", b"host-public-key")
+        .enroll_host("Lab DevBox", b"host-public-key")
         .await
         .unwrap();
     let device = store
-        .add_device("Baoli MacBook", "ssh-ed25519 AAAATEST")
+        .add_device("Lab client", "ssh-ed25519 AAAATEST")
         .await
         .unwrap();
     store.grant_device(&device.id, &host.id).await.unwrap();

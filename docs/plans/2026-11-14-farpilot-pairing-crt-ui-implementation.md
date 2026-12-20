@@ -48,7 +48,7 @@ use super::{PairingPageContext, PairingPageState, render_pairing_page};
 
 fn context() -> PairingPageContext {
     PairingPageContext {
-        host_display_name: "Company DevBox".into(),
+        host_display_name: "Lab DevBox".into(),
         gateway_host: "gateway.example.com".into(),
         gateway_port: 22,
         ssh_host_fingerprint: "SHA256:gateway-test".into(),
@@ -91,7 +91,7 @@ fn each_page_has_one_style_and_script_with_the_same_nonce() {
 fn invalid_page_has_no_host_metadata() {
     let page = render_pairing_page(PairingPageState::Invalid).unwrap();
     assert!(page.body.contains("SESSION INVALID"));
-    assert!(!page.body.contains("Company DevBox"));
+    assert!(!page.body.contains("Lab DevBox"));
     assert!(!page.body.contains("gateway.example.com"));
 }
 ```

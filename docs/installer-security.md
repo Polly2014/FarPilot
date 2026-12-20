@@ -11,6 +11,22 @@ The release manifest names one asset per supported target and includes its manda
 
 SHA-256 detects corruption and a binary that does not match the selected manifest. It does **not** protect against simultaneous compromise of both the GitHub Release asset and its manifest, or compromise of the bootstrap origin. GitHub Artifact Attestation or Cosign verification is a future strengthening, not a property claimed by the initial release.
 
+## Preview build receipts
+
+Windows and Linux CI artifacts include `preview-receipt.json`. It records the repository, checked-out commit, workflow run and attempt, platform and SHA-256 values. Windows receipts cover the script, portable CLI, ZIP and both ZIP members. The check also requires the two CLI copies to match and the installer to pin the build and downloads.
+
+1. Independently check the trusted GitHub repository, CI workflow, event, attempt and successful jobs. For `pull_request`, the checked-out `GITHUB_SHA` normally identifies a synthetic merge commit, not the PR head. Use the checkout revision in the run logs, not a value copied from the downloaded receipt.
+2. Before extracting, compare the original artifact archive's SHA-256 with the digest on GitHub. Use an empty directory and run the verifier from a reviewed checkout, not from the archive.
+3. Use `windows` or `linux` with the corresponding extracted directory:
+
+```sh
+python3 scripts/preview_receipt.py verify windows ./extracted \
+  --repository Polly2014/FarPilot --commit "$CHECKOUT_SHA" \
+  --run "$RUN_ID" --attempt "$RUN_ATTEMPT"
+```
+
+Stop on any mismatch. A receipt detects accidental changes or mixed builds. It is **not** an independently signed attestation, a timestamp or a substitute for checking the GitHub archive digest. Never use `create` to replace a missing receipt as evidence of provenance.
+
 ## Platform boundaries
 
 ### macOS and Linux CLI

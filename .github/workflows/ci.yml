@@ -171,6 +171,10 @@ jobs:
           if (-not (Test-Path "$preview\farpilot.exe")) { throw 'Uninstall dry run changed the preview' }
           ./target/release/install.ps1 -Uninstall
           if (Test-Path "$preview\farpilot.exe") { throw 'Preview remained after uninstall' }
+      - name: Record Windows preview provenance
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: python scripts/preview_receipt.py create windows target/release --repository "$env:GITHUB_REPOSITORY" --commit "$env:GITHUB_SHA" --run "$env:GITHUB_RUN_ID" --attempt "$env:GITHUB_RUN_ATTEMPT"
       - name: Upload Windows Stage 0 binary
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v7
@@ -180,6 +184,7 @@ jobs:
             target/release/farpilot.exe
             target/release/managed.zip
             target/release/install.ps1
+            target/release/preview-receipt.json
           if-no-files-found: error
           retention-days: 7
       - name: Install Linux static-build toolchain
@@ -191,11 +196,16 @@ jobs:
       - name: Build static Linux Stage 0 binary
         if: runner.os == 'Linux'
         run: cargo build --release -p farpilot-cli --target x86_64-unknown-linux-musl
+      - name: Record Linux preview provenance
+        if: runner.os == 'Linux'
+        run: python3 scripts/preview_receipt.py create linux target/x86_64-unknown-linux-musl/release --repository "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"
       - name: Upload Linux Stage 0 binary
         if: runner.os == 'Linux'
         uses: actions/upload-artifact@v7
         with:
           name: farpilot-linux-x86_64-musl-${{ github.sha }}
-          path: target/x86_64-unknown-linux-musl/release/farpilot
+          path: |
+            target/x86_64-unknown-linux-musl/release/farpilot
+            target/x86_64-unknown-linux-musl/release/preview-receipt.json
           if-no-files-found: error
           retention-days: 7

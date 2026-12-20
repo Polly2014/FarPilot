@@ -176,7 +176,7 @@ mod tests {
 
     fn context() -> PairingPageContext {
         PairingPageContext {
-            host_display_name: "Company DevBox".into(),
+            host_display_name: "Lab DevBox".into(),
             gateway_host: "gateway.example.com".into(),
             gateway_port: 22,
             ssh_host_fingerprint: "SHA256:gateway-test".into(),
@@ -234,7 +234,7 @@ mod tests {
         let page = render_pairing_page(PairingPageState::Invalid).unwrap();
 
         assert!(page.body.contains("SESSION INVALID"));
-        assert!(!page.body.contains("Company DevBox"));
+        assert!(!page.body.contains("Lab DevBox"));
         assert!(!page.body.contains("gateway.example.com"));
         assert!(!page.body.contains("SHA256:gateway-test"));
     }
@@ -247,7 +247,7 @@ mod tests {
         assert!(rate_limited.body.contains("TOO MANY ATTEMPTS"));
         assert!(internal.body.contains("SYSTEM ERROR"));
         for body in [&rate_limited.body, &internal.body] {
-            assert!(!body.contains("Company DevBox"));
+            assert!(!body.contains("Lab DevBox"));
             assert!(!body.contains("gateway.example.com"));
         }
     }

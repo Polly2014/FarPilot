@@ -4,6 +4,8 @@ FarPilot connects SSH terminals and native Herdr Machines to enrolled outbound-o
 
 ## Project status
 
+Follow the [stabilization roadmap](docs/roadmap.md) for current priorities and acceptance criteria. Update it when evidence changes; keep deployment details private.
+
 The native Machine preview targets stable Herdr TUI 0.9.5 / protocol 22. See [README](README.md) for current workflows and [acceptance](tests/e2e/README.md) for test boundaries. The MVP design and Stage 0 results are historical, not proof of current release readiness. No signed stable release exists.
 
 Preserve the terminal `gateway attach` and separate `gateway native-ssh` forced commands. A native invitation binds one dedicated key to one Host. Existing default profiles stay in place; additional ones use `pair --native --profile NAME`. Do not broaden exact discovery matches or run client scripts.
@@ -42,12 +44,11 @@ Keep units focused. Protocol rules belong in core, persistence belongs in Gatewa
 - `gateway inventory` must stay local, read-only and free of key material. Keep actual site configuration and private audit reports outside Git. Distribution origins are not default Gateway addresses.
 - Device authorization is deny-by-default and scoped to explicit Host grants.
 - Host and device private keys remain on their originating devices.
-- Corporate policy approval is a deployment prerequisite; user-space installation is not permission to bypass policy.
 
 ## Development workflow
 
 - Follow TDD: write a failing test, run it, implement the minimum behavior, and verify it passes.
 - Run targeted tests before workspace-wide checks.
 - Keep Windows-specific behavior behind testable interfaces so portable tests run on macOS/Linux.
-- Never log or add test fixtures containing real credentials, hostnames, IP addresses, tokens, terminal content, or company data.
+- Never log or add test fixtures containing real credentials, hostnames, IP addresses, tokens, terminal content, or private data.
 - Do not commit or push unless explicitly requested.

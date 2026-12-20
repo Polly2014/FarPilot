@@ -10,7 +10,7 @@
 
 **Approved specification:** `X-Workspace/FarPilot/docs/specs/2026-11-11-farpilot-mvp-design.md`
 
-**Execution workspace:** branch `feature/farpilot-mvp` in `/Users/polly/.config/superpowers/worktrees/www.polly.com/farpilot-mvp`
+**Execution workspace:** branch `feature/farpilot-mvp` in a dedicated local worktree.
 
 **Repository policy:** Do not create Git commits until the user explicitly authorizes commits. Each task ends with a diff/status checkpoint instead of an automatic commit.
 
@@ -67,7 +67,7 @@ X-Workspace/FarPilot/
 │       ├── src/device_cmd.rs          # devices/revoke
 │       └── src/qr.rs                  # Console QR renderer
 ├── deploy/
-│   ├── gateway/farpilot.polly.wang.nginx
+│   ├── gateway/gateway.example.nginx
 │   ├── gateway/farpilot-gateway.service
 │   ├── gateway/sshd_config.fragment
 │   ├── gateway/install.sh
@@ -409,8 +409,8 @@ Check that no `Debug` implementation prints private key bytes or raw pairing sec
 Tests create `sqlite::memory:` and verify:
 
 ```rust
-let host = store.enroll_host("Company DevBox", public_key).await?;
-let device = store.add_device("Baoli MacBook", ssh_public_key).await?;
+let host = store.enroll_host("Lab DevBox", public_key).await?;
+let device = store.add_device("Lab client", ssh_public_key).await?;
 store.grant_device(&device.id, &host.id).await?;
 assert!(store.device_can_access(&device.id, &host.id).await?);
 store.revoke_device(&device.id).await?;
@@ -723,7 +723,7 @@ Expected: parsing, file atomicity, confirmation, and redaction tests pass.
 ### Task 11: Gateway and Windows deployment assets
 
 **Files:**
-- Create: `deploy/gateway/farpilot.polly.wang.nginx`
+- Create: `deploy/gateway/gateway.example.nginx`
 - Create: `deploy/gateway/farpilot-gateway.service`
 - Create: `deploy/gateway/sshd_config.fragment`
 - Create: `deploy/gateway/install.sh`
@@ -811,13 +811,13 @@ Expected: zero failures and zero warnings.
 - Update: `docs/stage0-runbook.md` with observed evidence only
 - Create: `docs/stage0-acceptance.md`
 
-- [x] **Step 1: Deploy Gateway to Polly's Azure VM**
+- [x] **Step 1: Deploy Gateway to a Linux VM**
 
-Follow the runbook. Do not reuse root or Polly's normal SSH account. Verify Nginx/Certbot TLS, WSS upgrade, SQLite location, service sandbox, and dedicated restricted SSH user.
+Follow the runbook. Do not reuse root or an operator's normal SSH account. Verify Nginx/Certbot TLS, WSS upgrade, SQLite location, service sandbox, and dedicated restricted SSH user.
 
 - [x] **Step 2: Install Host on Windows DevBox**
 
-Run setup as the ordinary `baoliwang` user. Verify no elevation prompt, no Windows service, no firewall rule, and no listening TCP socket. Confirm only outbound 443 reaches Gateway.
+Run setup as a standard Windows user. Verify no elevation prompt, no Windows service, no firewall rule, and no listening TCP socket. Confirm only outbound 443 reaches Gateway.
 
 - [x] **Step 3: Complete Mac acceptance**
 

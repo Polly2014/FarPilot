@@ -72,7 +72,7 @@ fn host_setup_rejects_non_https_gateway_before_network_access() {
             "--enrollment-code",
             "code",
             "--name",
-            "Company DevBox",
+            "Lab DevBox",
         ])
         .output()
         .unwrap();

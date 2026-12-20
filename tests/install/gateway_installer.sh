@@ -187,6 +187,15 @@ assert_contains "$LOG" 'health live https://gateway.example.com/health/live'
 assert_contains "$LOG" 'health ready https://gateway.example.com/health/ready'
 FIRST_CASE=$CASE; FIRST_ROOT=$ROOT; FIRST_DOWNLOADS=$DOWNLOADS; FIRST_LOG=$LOG
 
+new_case independent-site
+run_gateway --domain relay.example.org --email admin@example.org >/dev/null
+assert_contains "$ROOT/etc/farpilot/gateway.env" 'FARPILOT_PUBLIC_SSH_HOST=relay.example.org'
+assert_contains "$ROOT/etc/nginx/sites-available/relay.example.org" 'server_name relay.example.org;'
+assert_not_contains "$ROOT/etc/farpilot/gateway.env" 'polly.wang'
+assert_not_contains "$ROOT/etc/nginx/sites-available/relay.example.org" 'polly.wang'
+assert_not_contains "$ROOT/etc/nginx/sites-available/relay.example.org" 'gateway.example.com'
+assert_contains "$FIRST_ROOT/etc/farpilot/gateway.env" 'FARPILOT_PUBLIC_SSH_HOST=gateway.example.com'
+
 # Package selection and account/group preflight are deterministic.
 new_case packages-partial
 FARPILOT_TEST_INSTALLED_PACKAGES='nginx certbot curl' run_gateway --domain gateway.example.com --email operator@example.com >/dev/null

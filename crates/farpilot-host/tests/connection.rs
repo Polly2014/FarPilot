@@ -141,7 +141,7 @@ async fn host_proof_deadline_closes_an_incomplete_handshake() {
     let store = GatewayStore::connect("sqlite::memory:").await.unwrap();
     let identity = HostIdentity::generate();
     let host = store
-        .enroll_host("Company DevBox", &identity.public_key().to_bytes())
+        .enroll_host("Lab DevBox", &identity.public_key().to_bytes())
         .await
         .unwrap();
     let state = HostWsState::new(store).with_handshake_timeout(Duration::from_millis(20));
@@ -286,7 +286,7 @@ async fn host_authenticates_with_challenge_response() {
     let store = GatewayStore::connect("sqlite::memory:").await.unwrap();
     let identity = HostIdentity::generate();
     let host = store
-        .enroll_host("Company DevBox", &identity.public_key().to_bytes())
+        .enroll_host("Lab DevBox", &identity.public_key().to_bytes())
         .await
         .unwrap();
     let secret = identity.to_secret_bytes();
@@ -314,7 +314,7 @@ async fn wrong_host_key_is_a_permanent_authentication_failure() {
     let store = GatewayStore::connect("sqlite::memory:").await.unwrap();
     let enrolled = HostIdentity::generate();
     let host = store
-        .enroll_host("Company DevBox", &enrolled.public_key().to_bytes())
+        .enroll_host("Lab DevBox", &enrolled.public_key().to_bytes())
         .await
         .unwrap();
     let (url, server) = spawn_gateway(store).await;
@@ -340,7 +340,7 @@ async fn authenticated_replacement_closes_the_previous_connection() {
     let identity = HostIdentity::generate();
     let secret = identity.to_secret_bytes();
     let host = store
-        .enroll_host("Company DevBox", &identity.public_key().to_bytes())
+        .enroll_host("Lab DevBox", &identity.public_key().to_bytes())
         .await
         .unwrap();
     let (url, server) = spawn_gateway(store).await;
@@ -379,11 +379,11 @@ async fn gateway_disconnect_closes_all_active_host_pty_sessions() {
     let identity = HostIdentity::generate();
     let secret = identity.to_secret_bytes();
     let host = store
-        .enroll_host("Company DevBox", &identity.public_key().to_bytes())
+        .enroll_host("Lab DevBox", &identity.public_key().to_bytes())
         .await
         .unwrap();
     let device = store
-        .add_device("Baoli MacBook", "ssh-ed25519 AAAATEST")
+        .add_device("Lab client", "ssh-ed25519 AAAATEST")
         .await
         .unwrap();
     store.grant_device(&device.id, &host.id).await.unwrap();
@@ -470,7 +470,7 @@ async fn persistent_host_reconnects_after_pairing_connection_replaces_it() {
     let identity = HostIdentity::generate();
     let secret = identity.to_secret_bytes();
     let host = store
-        .enroll_host("Company DevBox", &identity.public_key().to_bytes())
+        .enroll_host("Lab DevBox", &identity.public_key().to_bytes())
         .await
         .unwrap();
     let state = HostWsState::new(store).with_pairing_base_url("https://gateway.example.com");

@@ -113,7 +113,7 @@ FARPILOT // SECURE RELAY                    ● ONLINE
 授权远程终端_
 AUTHORIZE REMOTE TERMINAL
 
-TARGET       Company DevBox
+TARGET       Lab DevBox
 GATEWAY      gateway.example.com:22
 KEY          SHA256:full-fingerprint
 
@@ -168,7 +168,7 @@ AUTHORIZE REMOTE TERMINAL
 
 仅粘贴公钥。私钥始终保留在你的设备上。
 
-设备已获得 Company DevBox 访问权限。
+设备已与 Lab DevBox 配对。
 下一步：在 Moshi 中保存 SSH Profile，并再次核对指纹后连接。
 ```
 

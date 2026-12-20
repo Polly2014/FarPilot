@@ -259,11 +259,22 @@ async fn check_native_disconnect(revoke: bool) {
         })
         .await
         .unwrap();
+    let mut survivor = None;
     let open = if revoke {
         let open = tokio::select! {
             cmd = registered.recv() => cmd.unwrap(),
             _ = &mut attach => panic!("channel closed before revocation"),
         };
+        let kept = store
+            .add_device("Other client", "ssh-ed25519 AAAAOTHER")
+            .await
+            .unwrap();
+        store.grant_device(&kept.id, &host.id).await.unwrap();
+        let channel = broker.open(&kept.id, &host.id, 80, 24).await.unwrap();
+        assert!(
+            matches!(registered.try_recv(), Ok(HostCommand::Control(ControlFrame::SessionOpen {channel_id, ..})) if channel_id == channel.channel_id())
+        );
+        survivor = Some(channel);
         store.revoke_device(&device.id).await.unwrap();
         assert!(
             tokio::time::timeout(std::time::Duration::from_secs(5), attach)
@@ -279,21 +290,45 @@ async fn check_native_disconnect(revoke: bool) {
     let HostCommand::Control(ControlFrame::NativeOpen { channel_id, .. }) = open else {
         panic!("expected native open")
     };
-    assert_eq!(broker.counts().await, (1, 0));
+    assert_eq!(broker.counts().await, (1, usize::from(revoke)));
     assert!(
         matches!(registered.try_recv(), Ok(HostCommand::Control(ControlFrame::SessionClose {channel_id: id, ..})) if id == channel_id)
     );
+    if let Some(mut kept) = survivor {
+        let id = kept.channel_id();
+        kept.send_terminal(b"still-connected").await.unwrap();
+        assert!(
+            matches!(registered.try_recv(), Ok(HostCommand::Terminal(frame)) if frame.channel_id == id && frame.payload.as_ref() == b"still-connected")
+        );
+        registered
+            .send_terminal(TerminalFrame {
+                channel_id: id,
+                payload: Bytes::from_static(b"ok"),
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            kept.recv().await,
+            Some(farpilot_gateway::broker::AttachEvent::Terminal(
+                Bytes::from_static(b"ok")
+            ))
+        );
+        kept.close(farpilot_core::frame::SessionCloseReason::ClientClosed)
+            .await
+            .unwrap();
+        assert_eq!(broker.counts().await, (1, 0));
+    }
 }
 
 #[tokio::test]
 async fn attach_bridge_forwards_terminal_bytes_and_resize() {
     let store = GatewayStore::connect("sqlite::memory:").await.unwrap();
     let host = store
-        .enroll_host("Company DevBox", b"host-public-key")
+        .enroll_host("Lab DevBox", b"host-public-key")
         .await
         .unwrap();
     let device = store
-        .add_device("Baoli MacBook", "ssh-ed25519 AAAATEST")
+        .add_device("Lab client", "ssh-ed25519 AAAATEST")
         .await
         .unwrap();
     store.grant_device(&device.id, &host.id).await.unwrap();

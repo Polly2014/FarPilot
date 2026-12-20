@@ -2,7 +2,7 @@
 
 **Status:** Stage 0 complete; Stage 0.5 Window A accepted with a foreground Windows Host; unattended Host startup and Window B remain Pending; Windows signing remains a pre-release requirement
 
-Record only sanitized evidence. Do not include public IPs, private hostnames, tokens, keys, terminal content, or company data.
+Record only sanitized evidence. Do not include public IPs, private hostnames, tokens, keys, terminal content, or private data.
 
 | Criterion | Result | Sanitized evidence |
 |---|---|---|

@@ -54,7 +54,7 @@ This design does not:
 - rewrite Git history without explicit confirmation;
 - create fictitious SignPath IDs or secrets;
 - sign Linux or macOS binaries with the Windows code-signing certificate;
-- use Polly's employer or any corporate certificate without formal authorization;
+- use a certificate outside the project's signing policy;
 - replace SignPath with a self-signed or Private Trust certificate;
 - claim that GitHub artifact attestations alone provide Windows Authenticode trust;
 - publish an unsigned stable Windows release;
@@ -71,8 +71,8 @@ Before changing GitHub visibility, audit both the current tree and all reachable
 - API tokens, passwords, client secrets, connection strings, and credentials;
 - enrollment and pairing tokens;
 - real Host identities, public keys, SSH key bodies, and device IDs;
-- internal hostnames, public or private IP addresses, corporate domains, usernames, and machine names;
-- company data, terminal content, prompts, repository content, screenshots, logs, databases, and environment files;
+- internal hostnames, public or private IP addresses, private domains, usernames, and machine names;
+- private data, terminal content, prompts, repository content, screenshots, logs, databases, and environment files;
 - GitHub Actions artifacts or caches accidentally committed to Git;
 - large binaries and generated files that should not be source-controlled;
 - author names or email addresses that the commit authors do not intend to publish.

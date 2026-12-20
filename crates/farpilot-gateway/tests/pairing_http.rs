@@ -103,11 +103,15 @@ fn host_public_key_b64() -> String {
 }
 
 fn ssh_ed25519_key(comment: &str) -> String {
+    fixture_key(7, comment)
+}
+
+fn fixture_key(seed: u8, comment: &str) -> String {
     let mut blob = Vec::new();
     blob.extend_from_slice(&(11_u32.to_be_bytes()));
     blob.extend_from_slice(b"ssh-ed25519");
     blob.extend_from_slice(&(32_u32.to_be_bytes()));
-    blob.extend_from_slice(&[7_u8; 32]);
+    blob.extend_from_slice(&[seed; 32]);
     format!("ssh-ed25519 {} {comment}", STANDARD.encode(blob))
 }
 
@@ -122,7 +126,7 @@ async fn host_enrollment_token_is_single_use() {
         .unwrap();
     let payload = json!({
         "enrollment_token": token.secret(),
-        "display_name": "Company DevBox",
+        "display_name": "Lab DevBox",
         "public_key_b64": host_public_key_b64()
     });
 
@@ -148,6 +152,52 @@ async fn host_enrollment_token_is_single_use() {
         .await
         .unwrap();
     assert_eq!(replay.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn independent_native_devices_survive_revocation_and_replacement() {
+    let (app, store, path) = test_app().await;
+    let host = store.enroll_host("Lab", b"lab").await.unwrap();
+    let claim = async |seed| {
+        let token = PairingToken::generate(&host.id, SystemTime::now(), Duration::from_secs(60));
+        store
+            .insert_native_pairing_token(token.record())
+            .await
+            .unwrap();
+        let body = json!({
+            "device_name": "Lab client",
+            "native": true,
+            "ssh_public_key": fixture_key(seed, "lab")
+        });
+        app.clone()
+            .oneshot(request(
+                "POST",
+                &format!("/v1/pair/{}/claim", token.secret()),
+                Body::from(body.to_string()),
+            ))
+            .await
+            .unwrap()
+    };
+    let first = response_json(claim(7).await).await;
+    let second = response_json(claim(8).await).await;
+    let removed = first["device_id"].as_str().unwrap();
+    let kept = second["device_id"].as_str().unwrap();
+    assert_ne!(removed, kept);
+    let before = std::fs::read_to_string(&path).unwrap();
+    let preserved_line = before.lines().find(|line| line.contains(kept)).unwrap();
+    store.revoke_device(removed).await.unwrap();
+    assert_eq!(claim(7).await.status(), StatusCode::FORBIDDEN);
+    assert!(!store.device_can_access(removed, &host.id).await.unwrap());
+    assert!(store.device_can_access(kept, &host.id).await.unwrap());
+    let replacement = response_json(claim(9).await).await;
+    let new_id = replacement["device_id"].as_str().unwrap();
+    assert_ne!(new_id, removed);
+    assert!(store.device_can_access(new_id, &host.id).await.unwrap());
+    let after = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(after.lines().count(), 2);
+    assert!(after.lines().any(|line| line == preserved_line));
+    assert!(!after.contains(removed) && after.contains(new_id));
+    std::fs::remove_file(path).unwrap();
 }
 
 #[tokio::test]
@@ -206,7 +256,7 @@ async fn native_invitation_pins_one_host_and_never_converts_a_terminal_key() {
 async fn valid_pairing_page_and_claim_normalize_the_ssh_key() {
     let (app, store, authorized_keys) = test_app().await;
     let host = store
-        .enroll_host("Company DevBox", b"host-public-key")
+        .enroll_host("Lab DevBox", b"host-public-key")
         .await
         .unwrap();
     let now = SystemTime::now();
@@ -227,7 +277,7 @@ async fn valid_pairing_page_and_claim_normalize_the_ssh_key() {
     let page_body = response_text(page).await;
     assert_eq!(page_body.matches(&format!("nonce=\"{nonce}\"")).count(), 2);
     assert!(page_body.contains("FARPILOT // SECURE RELAY"));
-    assert!(page_body.contains("Company DevBox"));
+    assert!(page_body.contains("Lab DevBox"));
     assert!(page_body.contains("gateway.example.com"));
     assert!(page_body.contains("id=\"port-value\">22</span>"));
     assert!(page_body.contains("SHA256:gateway-test"));
@@ -236,7 +286,7 @@ async fn valid_pairing_page_and_claim_normalize_the_ssh_key() {
     assert!(!page_body.contains("{{FARPILOT_"));
 
     let payload = json!({
-        "device_name": "Baoli iPhone",
+        "device_name": "Lab phone",
         "ssh_public_key": ssh_ed25519_key("comment-is-discarded")
     });
     let claim = app
@@ -312,7 +362,7 @@ async fn pairing_page_escapes_host_metadata_in_themed_html() {
 async fn invalid_expired_and_consumed_pairing_links_share_generic_html() {
     let (app, store, _authorized_keys) = test_app().await;
     let host = store
-        .enroll_host("Company DevBox", b"host-public-key")
+        .enroll_host("Lab DevBox", b"host-public-key")
         .await
         .unwrap();
     let now = SystemTime::now();
@@ -345,7 +395,7 @@ async fn invalid_expired_and_consumed_pairing_links_share_generic_html() {
         let nonce = assert_browser_security_headers(response.headers());
         let body = response_text(response).await;
         assert!(body.contains("SESSION INVALID"));
-        assert!(!body.contains("Company DevBox"));
+        assert!(!body.contains("Lab DevBox"));
         assert!(!body.contains("gateway.example.com"));
         assert!(!body.contains("SHA256:gateway-test"));
         assert!(!body.contains(secret));

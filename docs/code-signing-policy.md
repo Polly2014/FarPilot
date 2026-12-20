@@ -16,6 +16,8 @@ The stable tag workflow checks Authenticode validity, the approved `FARPILOT_WIN
 
 Before the first stable tag, obtain provider approval for both files, configure the protected signing job and approved signer, verify a signed rehearsal, and review the resulting archive and manifest against the source commit. Do not tag a preview to test this gate.
 
+For a future application, collect public release history, independent adoption references, current CI results and the review process for both executables. Keep correspondence, private deployment details and signing credentials outside the repository. The [preview receipt](installer-security.md#preview-build-receipts) documents what was built; it does not establish independent adoption or satisfy the signature requirement.
+
 FarPilot does not use this signing process for:
 
 - third-party or upstream binaries;

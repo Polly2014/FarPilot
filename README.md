@@ -2,7 +2,9 @@
 
 Manage local and remote workspaces in one unmodified Herdr TUI. FarPilot also supports ordinary SSH terminals. Windows initiates the connection to your Linux Gateway over WSS; it does not need an inbound SSH server.
 
-**Unsigned preview, not a stable release.** Native Machine connectivity and Windows background startup have been observed on one deployment. Sleep/wake, sign-in recovery and multiple physical Hosts still need field acceptance. The preview installer is separate from the stable release workflow. Use only with authorization for the devices, Gateway and data involved.
+**Unsigned preview, not a stable release.** Native Machine connectivity and Windows background startup have been observed on one deployment. Sleep/wake, sign-in recovery and multiple physical Hosts still need field acceptance. The preview installer is separate from the stable release workflow.
+
+See the [stabilization roadmap](docs/roadmap.md) for outstanding field checks and the [preview receipt guide](docs/installer-security.md#preview-build-receipts) before testing a CI artifact.
 
 ## Choose a starting point
 

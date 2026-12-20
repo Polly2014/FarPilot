@@ -345,9 +345,9 @@ mod tests {
 
     #[test]
     fn farpilot_include_is_global_and_idempotent() {
-        let include = "Include /home/polly/.ssh/farpilot_config";
+        let include = "Include /home/example/.ssh/farpilot_config";
         let existing =
-            "Host example\n  HostName example.com\nInclude /home/polly/.ssh/farpilot_config\n";
+            "Host example\n  HostName example.com\nInclude /home/example/.ssh/farpilot_config\n";
         let updated = config_with_global_include(existing, include);
         assert!(updated.starts_with(&format!("{include}\n\nHost example")));
         assert_eq!(updated.matches(include).count(), 1);

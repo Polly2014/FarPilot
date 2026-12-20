@@ -76,11 +76,11 @@ async fn inventory_is_read_only_includes_unpaired_hosts_and_filters_revocations(
 async fn device_grants_are_revocable() {
     let store = memory_store().await;
     let host = store
-        .enroll_host("Company DevBox", b"host-public-key")
+        .enroll_host("Lab DevBox", b"host-public-key")
         .await
         .unwrap();
     let device = store
-        .add_device("Baoli MacBook", "ssh-ed25519 AAAATEST mac")
+        .add_device("Lab client", "ssh-ed25519 AAAATEST mac")
         .await
         .unwrap();
 
@@ -95,7 +95,7 @@ async fn device_grants_are_revocable() {
 async fn revoked_device_cannot_be_regranted() {
     let store = memory_store().await;
     let host = store
-        .enroll_host("Company DevBox", b"host-public-key")
+        .enroll_host("Lab DevBox", b"host-public-key")
         .await
         .unwrap();
     let device = store
@@ -115,7 +115,7 @@ async fn revoked_device_cannot_be_regranted() {
 async fn pairing_consumption_atomically_adds_device_grant_and_audit() {
     let store = memory_store().await;
     let host = store
-        .enroll_host("Company DevBox", b"host-public-key")
+        .enroll_host("Lab DevBox", b"host-public-key")
         .await
         .unwrap();
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
@@ -125,7 +125,7 @@ async fn pairing_consumption_atomically_adds_device_grant_and_audit() {
     let device = store
         .consume_pairing_token_and_add_device(
             token.secret(),
-            "Baoli iPhone",
+            "Lab phone",
             "ssh-ed25519 AAAAPHONE phone",
             now,
         )
@@ -157,7 +157,7 @@ async fn pairing_consumption_atomically_adds_device_grant_and_audit() {
 async fn pairing_token_can_only_win_one_concurrent_claim() {
     let store = memory_store().await;
     let host = store
-        .enroll_host("Company DevBox", b"host-public-key")
+        .enroll_host("Lab DevBox", b"host-public-key")
         .await
         .unwrap();
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
