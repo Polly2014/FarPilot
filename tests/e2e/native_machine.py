@@ -54,13 +54,16 @@ def test_transport(request):
                         sys.stdout.buffer.write(data)
                         sys.stdout.buffer.flush()
     elif "uname -s" in request:
-        print(os.uname().sysname, os.uname().machine, sep="\n")
+        print("Linux", "x86_64", sep="\n")
     elif "status client --json" in request or "status server --json" in request:
         component = "client" if "status client --json" in request else "server"
         os.execvp("herdr", ["herdr", "status", component, "--json"])
     elif "session list --json" in request:
         os.execvp("herdr", ["herdr", "session", "list", "--json"])
     elif "command -v herdr" in request or "version=" in request:
+        if "version=" in request:
+            import hashlib
+            assert hashlib.sha256(request.encode()).hexdigest() == "5f3fe468c50500a8f1499de2e199ebf0202f3f7ed2e361e1ae0a8fc37a21b1ef"
         print(shutil.which("herdr"))
     else:
         raise SystemExit("unsupported discovery step")
@@ -341,6 +344,11 @@ if __name__ == "__main__":
                                 ["remote-client-bridge"]):
             raise SystemExit("unexpected test operation")
         ROOT = Path(__file__).resolve().parents[1]
+        if sys.argv[1:3] == ["status", "client"]:
+            status = json.loads(cli("peer", *sys.argv[1:]))
+            status["remote_bridge_idle_timeout"] = False
+            print(json.dumps(status))
+            raise SystemExit(0)
         os.execvpe("herdr", ["herdr", *sys.argv[1:]], environment("peer"))
     elif Path(sys.argv[0]).name == "ssh":
         if "test-only" not in sys.argv:

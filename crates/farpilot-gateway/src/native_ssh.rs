@@ -36,6 +36,8 @@ fn classify(script: bool, bytes: &[u8]) -> Result<Operation> {
             Operation::Platform
         }
         (false, "aca79b8e6983be9294d62a87315ee128501ad44f7a9c999092739006158ab1a0")
+        // The Linux candidate list differs from macOS (Linuxbrew vs Homebrew).
+        | (true, "5f3fe468c50500a8f1499de2e199ebf0202f3f7ed2e361e1ae0a8fc37a21b1ef")
         | (true, "357c7d6b95217175f725d2a8f73dfb1feed3a2e89c8ae3d078875620440fdf91") => {
             Operation::Locate
         }
@@ -104,10 +106,11 @@ pub async fn run(device_id: String, host_id: String, socket: &Path) -> Result<()
             format!("{os}\n{}", std::env::consts::ARCH)
         }
         Operation::Locate => BINARY.to_string(),
+        // The Host starts a plain bridge without --idle-timeout-v1, including on Windows.
         Operation::Client => json!({
             "version": NATIVE_HERDR_VERSION, "channel": "stable", "protocol": NATIVE_HERDR_PROTOCOL,
             "endpoint_protocol_generation": 1, "endpoint_capabilities": ["surface_interest", "presentation_effects_fence", "health_check"],
-            "remote_host_bridge": true, "remote_bridge_idle_timeout": true, "binary": BINARY, "session": "default"
+            "remote_host_bridge": true, "remote_bridge_idle_timeout": false, "binary": BINARY, "session": "default"
         }).to_string(),
         Operation::Server => json!({
             "version": NATIVE_HERDR_VERSION, "protocol": NATIVE_HERDR_PROTOCOL, "status": "running", "running": true,

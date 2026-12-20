@@ -69,7 +69,7 @@ pub async fn inspect(config: &HerdrConfig) -> Result<NativeStatus> {
     NativeStatus::parse(&client, &server)
 }
 
-pub(crate) async fn inspect_bridge(config: &HerdrConfig) -> Result<NativeStatus> {
+pub async fn inspect_bridge(config: &HerdrConfig) -> Result<NativeStatus> {
     let client = status(config, "client").await?;
     let server = status(config, "server").await?;
     for component in [&client, &server] {
@@ -85,7 +85,6 @@ pub(crate) async fn inspect_bridge(config: &HerdrConfig) -> Result<NativeStatus>
                 .as_array()
                 .is_some_and(|caps| caps.iter().any(|v| v == "presentation_effects_fence"))
             && client["channel"] == "stable"
-            && client["remote_bridge_idle_timeout"] == true
             && server["compatible"] == true
             && server["restart_needed"] == false
             && server["server_binary_stale"] == false,

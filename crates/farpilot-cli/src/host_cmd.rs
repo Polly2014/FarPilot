@@ -254,7 +254,7 @@ pub async fn native_check() -> anyhow::Result<()> {
     } else {
         farpilot_host::herdr::HerdrConfig::new("herdr".into(), Some("default".into()))?
     };
-    let status = farpilot_host::native::inspect(&target).await?;
+    let status = farpilot_host::native::inspect_bridge(&target).await?;
     println!("{}", serde_json::to_string(&status)?);
     anyhow::ensure!(
         status.ready(),

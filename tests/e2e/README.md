@@ -19,7 +19,7 @@ cargo test --locked -p farpilot-host --test native_machine official_machine_add_
 
 The test creates two disposable homes and an empty Machine catalog. A test-only SSH stand-in recognizes fixed discovery operations and obtains platform and CLI metadata directly from the isolated peer. No SSH command string is evaluated. The lab exercises the private Gateway status socket once. Each native attachment then uses the Gateway library's own grant, readiness and connection-generation checks. The authenticated loopback WebSocket Host runs its normal `run_herdr` path with native support enabled, using the actual binary pipe implementation and official Herdr bridge. A local executable wrapper isolates the peer's home and rejects unexpected arguments. The production PTY factory, OpenSSH configuration and account permissions are not changed.
 
-Both tests check first-time `machine add`, both sidebar entries, UTF-8 input isolation, continuing output, unchanged terminal identity across three client disconnects, and switching back to Local. Neither test uses a model provider or production devices.
+Both tests model Windows Herdr's optional `remote_bridge_idle_timeout=false` and check first-time `machine add`, both sidebar entries, UTF-8 input isolation, continuing output, unchanged terminal identity across three client disconnects, and switching back to Local. The stand-in also checks the Linux x86_64 discovery request. Neither test uses a model provider or production devices.
 
 ### Real OpenSSH comparison
 
