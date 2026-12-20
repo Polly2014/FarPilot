@@ -26,7 +26,7 @@ The experimental `gateway native-ssh` command is a separate non-PTY forced comma
 
 For an approved test installation with matching Gateway and Host builds, use `farpilot host pair --native` to issue a five-minute, one-use invitation. Run the printed `farpilot pair --native` command on the Mac, verify the Gateway fingerprint independently, then use the printed `herdr machine add` command. Treat the invitation as a secret. Start the Host with native bridge support enabled before adding the Machine.
 
-Native pairing uses a separate key, SSH include and known-hosts file. This preview supports one native Host per Mac profile. The invitation fixes the Host and access mode; a key cannot switch modes or native Hosts. Existing invitations and device records stay terminal-only. Revocation is rechecked on active native channels every two seconds. The Gateway migration adds columns to the database; back it up before upgrading and do not use an older key writer against the upgraded database.
+The first native Machine keeps its original key and SSH profile. For each additional Host append `--profile Work-2` (replace `Work-2` with a unique label) to the printed Mac pairing command. Each profile has its own SSH key, include and known-hosts file. Names are case-insensitive and use 1–48 ASCII letters, digits, `-` or `_`, starting with a letter or digit. Keep using the same profile for that Host. A key cannot switch modes or native Hosts. Existing terminal devices stay terminal-only. Revocation is rechecked on active native channels every two seconds. Back up the Gateway database before upgrading and do not use an older key writer against the upgraded database.
 
 The [macOS integration lab](tests/e2e/README.md#real-openssh-comparison) exercises the compiled entry over real loopback OpenSSH. It is not Windows or Azure acceptance; no deployed SSH key bindings are changed.
 
@@ -77,25 +77,30 @@ export PATH="$HOME/.local/bin:$PATH"
 
 ### Windows Host
 
-Latest stable release, from a normal non-administrator PowerShell session:
+The hosted `/install.ps1` serves the **unsigned native preview**, not the stable installer. On Windows x64, keep Herdr 0.9.5 running and stop any earlier FarPilot Host before upgrading. In a normal non-administrator PowerShell session:
 
 ```powershell
 irm https://farpilot.polly.wang/install.ps1 | iex
 ```
 
-Pinned version:
+The download site is not a default Gateway. A fresh install verifies and places the CLI under `%LOCALAPPDATA%\FarPilot\preview` and exits without registering, pairing or starting a Host. Enrollment requires your own HTTPS Gateway and its invitation. An enrolled Host uses only the saved Gateway. Check the displayed Gateway before choosing:
+
+- **Enter**: exit. **S**: foreground, no new invitation. **P**: issue a five-minute native pairing invitation and run in the foreground.
+- **B**: explicitly install the verified CLI + runner ZIP, update user PATH and start the limited, current-user `FarPilot Host` sign-in task. This uses the managed installer's `-NativeBackground` mode and requires an existing registration. The installer waits for fresh online status and rolls back failed activation. It never starts Herdr itself. To stop and prevent login startup, run `Disable-ScheduledTask -TaskName 'FarPilot Host'` and `Stop-ScheduledTask -TaskName 'FarPilot Host'`.
+
+The Host checks for a Gateway response every 30 seconds and retries a stalled connection using bounded backoff. To check managed status, use `farpilot host status`. A reachable Host still requires a running compatible Herdr session.
+
+CI uses [package-preview.ps1](deploy/gateway/package-preview.ps1) to embed the managed installer and pin both SHA-256 values in the [hosted template](deploy/gateway/install.ps1). Serve only the generated script: the [HTTPS locations](deploy/gateway/windows-preview.nginx) expect `install.ps1` and `<commit>/{farpilot.exe,managed.zip}` under `/var/www/farpilot-preview`. For a pinned release, run the matching `install.ps1` from that release:
 
 ```powershell
-$installer = irm https://farpilot.polly.wang/install.ps1
-& ([scriptblock]::Create($installer)) -Version v0.1.1
+.\install.ps1 -Version v0.1.1
 ```
 
 Preview or skip startup-task creation:
 
 ```powershell
-$installer = irm https://farpilot.polly.wang/install.ps1
-& ([scriptblock]::Create($installer)) -DryRun
-& ([scriptblock]::Create($installer)) -NoStartupTask
+.\install.ps1 -DryRun
+.\install.ps1 -NoStartupTask
 ```
 
 Windows releases are installed under `%LOCALAPPDATA%\FarPilot\releases`; managed `current` and `bin` junctions activate a verified version without overwriting a running executable.

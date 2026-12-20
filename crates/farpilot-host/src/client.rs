@@ -1,4 +1,5 @@
 use std::fmt;
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -84,6 +85,15 @@ impl HostClient {
     }
 
     async fn connect(&self, pairing: bool) -> Result<AuthenticatedHostConnection, ConnectionError> {
+        tokio::time::timeout(Duration::from_secs(30), self.handshake(pairing))
+            .await
+            .map_err(|_| ConnectionError::transient("Gateway handshake timed out"))?
+    }
+
+    async fn handshake(
+        &self,
+        pairing: bool,
+    ) -> Result<AuthenticatedHostConnection, ConnectionError> {
         let mut request = self
             .url
             .as_str()
@@ -142,6 +152,7 @@ impl HostClient {
         match receive_control(&mut socket).await? {
             ControlFrame::HostReady { host_id } if host_id == self.host_id => {
                 Ok(AuthenticatedHostConnection {
+                    online_status: None,
                     host_id: self.host_id.clone(),
                     native: self.native,
                     socket,
@@ -181,12 +192,22 @@ pub struct PairingInvitation {
 }
 
 pub struct AuthenticatedHostConnection {
+    online_status: Option<(crate::managed_status::StatusWriter, u64, u32)>,
     host_id: String,
     native: NativeSupport,
     socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
 }
 
 impl AuthenticatedHostConnection {
+    pub fn report_online_to(
+        &mut self,
+        writer: crate::managed_status::StatusWriter,
+        generation: u64,
+        retries: u32,
+    ) {
+        self.online_status = Some((writer, generation, retries));
+    }
+
     pub fn host_id(&self) -> &str {
         &self.host_id
     }
@@ -238,9 +259,21 @@ impl AuthenticatedHostConnection {
         let (mut sink, mut stream) = self.socket.split();
         let mut session_tasks = tokio::task::JoinSet::new();
         let mut checks = tokio::task::JoinSet::new();
+        let period = Duration::from_secs(30);
+        let mut heartbeat = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+        heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut pending_ping = None;
         let result: Result<(), ConnectionError> = async {
             loop {
                 tokio::select! {
+                    _ = heartbeat.tick() => {
+                        if pending_ping.is_some() {
+                            return Err(ConnectionError::transient("Gateway heartbeat timed out"));
+                        }
+                        let nonce = rand::random();
+                        send_sink_control(&mut sink, &ControlFrame::Ping { nonce }).await?;
+                        pending_ping = Some(nonce);
+                    }
                     incoming = stream.next() => {
                         let Some(incoming) = incoming else { return Ok(()); };
                         let message = incoming.map_err(|error| ConnectionError::transient(error.to_string()))?;
@@ -326,6 +359,14 @@ impl AuthenticatedHostConnection {
                                     ControlFrame::Ping { nonce } => {
                                         send_sink_control(&mut sink, &ControlFrame::Pong { nonce }).await?;
                                     }
+                                    ControlFrame::Pong {nonce} if pending_ping == Some(nonce) => {
+                                        pending_ping = None;
+                                        if let Some((writer, generation, retries)) = &self.online_status {
+                                            use crate::managed_status::{HostRuntimeState, ManagedStatus};
+                                            writer.write(&ManagedStatus::new(HostRuntimeState::Online, *generation, *retries, None))
+                                                .map_err(|_| ConnectionError::permanent("cannot refresh managed Host status"))?;
+                                        }
+                                    }
                                     _ => {}
                                 }
                             }
@@ -355,7 +396,8 @@ impl AuthenticatedHostConnection {
                             Some(RuntimeEvent::Output(channel_id, bytes)) => {
                                 let encoded = FrameCodec::encode_terminal(channel_id, &bytes)
                                     .map_err(|error| ConnectionError::permanent(error.to_string()))?;
-                                sink.send(Message::Binary(encoded.into())).await
+                                tokio::time::timeout(period, sink.send(Message::Binary(encoded.into()))).await
+                                    .map_err(|_| ConnectionError::transient("Gateway write timed out"))?
                                     .map_err(|error| ConnectionError::transient(error.to_string()))?;
                             }
                             Some(RuntimeEvent::Exited(channel_id, exit_code)) => {
@@ -468,9 +510,13 @@ where
         .map_err(|error| ConnectionError::permanent(error.to_string()))?;
     let text = String::from_utf8(bytes)
         .map_err(|_| ConnectionError::permanent("control frame was not UTF-8"))?;
-    sink.send(Message::Text(text.into()))
-        .await
-        .map_err(|error| ConnectionError::transient(error.to_string()))
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        sink.send(Message::Text(text.into())),
+    )
+    .await
+    .map_err(|_| ConnectionError::transient("Gateway control write timed out"))?
+    .map_err(|error| ConnectionError::transient(error.to_string()))
 }
 
 async fn send_control(

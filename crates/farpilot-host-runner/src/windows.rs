@@ -49,7 +49,7 @@ impl Drop for OwnedHandle {
     }
 }
 
-pub fn run() -> anyhow::Result<()> {
+pub fn run(native: bool) -> anyhow::Result<()> {
     let _mutex = acquire_mutex()?;
     let job = create_kill_on_close_job()?;
     let executable = std::env::current_exe()?;
@@ -74,6 +74,7 @@ pub fn run() -> anyhow::Result<()> {
         let error = output.try_clone()?;
         let started = Instant::now();
         let mut child = Command::new(&cli)
+            .env("FARPILOT_NATIVE_BRIDGE", if native { "1" } else { "0" })
             .args([
                 OsStr::new("host"),
                 OsStr::new("run-managed"),

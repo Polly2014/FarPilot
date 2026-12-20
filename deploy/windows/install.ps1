@@ -4,6 +4,7 @@ param(
     [string]$ManifestUrl,
     [string]$InstallDir,
     [switch]$NoStartupTask,
+    [switch]$NativeBackground,
     [switch]$DryRun,
     [switch]$Uninstall,
     [switch]$PurgeState,
@@ -743,7 +744,7 @@ function Assert-FarPilotStartupTaskState {
     $leaf = Split-Path -Leaf $executable
     $arguments = [string]$State.Arguments
     $validLegacyTask = $leaf -ieq 'farpilot.exe' -and $arguments -ceq 'host start'
-    $validRunnerTask = $leaf -ieq 'farpilot-host-runner.exe' -and $arguments -ceq 'run'
+    $validRunnerTask = $leaf -ieq 'farpilot-host-runner.exe' -and $arguments -cin @('run', 'run --native')
     if (-not ($validLegacyTask -or $validRunnerTask)) { throw 'Existing FarPilot task action is not managed' }
     $currentSid = Get-FarPilotCurrentUserSid
     $principalSid = Resolve-FarPilotAccountSid ([string]$State.UserId)
@@ -776,7 +777,7 @@ function Invoke-FarPilotStartupTaskUpdate {
     if (-not $CreateTask -and -not $PreviousState.Exists) { return }
     $leaf = Split-Path -Leaf $Executable
     if ($leaf -ieq 'farpilot-host-runner.exe') {
-        $arguments = 'run'
+        $arguments = if ($NativeBackground -or ($PreviousState.Exists -and $PreviousState.Arguments -ceq 'run --native')) { 'run --native' } else { 'run' }
     } elseif ($leaf -ieq 'farpilot.exe') {
         $arguments = 'host start'
     } else {
@@ -804,14 +805,14 @@ function Invoke-FarPilotStartupTaskUpdate {
         }
         return
     }
-    $action = if ($leaf -ieq 'farpilot-host-runner.exe') {
-        New-ScheduledTaskAction -Execute $Executable -Argument 'run'
-    } else {
-        New-ScheduledTaskAction -Execute $Executable -Argument 'host start'
-    }
+    $action = New-ScheduledTaskAction -Execute $Executable -Argument $arguments
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $currentUserSid
     $principal = New-ScheduledTaskPrincipal -UserId $currentUserSid -LogonType Interactive -RunLevel Limited
-    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null
+    $options = @{}
+    if ($arguments -ceq 'run --native') {
+        $options.Settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+    }
+    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal @options -Force | Out-Null
     Invoke-TestFailure -Point 'DuringTaskUpdate'
     if ($StartTask) {
         Invoke-TestFailure -Point 'DuringTaskStart'
@@ -1440,6 +1441,7 @@ function Invoke-OldReleaseCleanup {
 if ($env:OS -ne 'Windows_NT') { throw 'install.ps1 supports Windows only' }
 if (-not [Environment]::Is64BitOperatingSystem) { throw 'FarPilot requires 64-bit Windows' }
 if ($Retain -lt 1) { throw 'Retain must be at least 1' }
+if ($NativeBackground -and ($NoStartupTask -or $Uninstall)) { throw 'NativeBackground requires a managed startup task' }
 if ($PurgeState -and -not $Uninstall) { throw 'PurgeState requires Uninstall' }
 
 $localFields = @($LocalPackagePath, $LocalPackageVersion, $LocalPackageSha256 | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }).Count
@@ -1604,7 +1606,18 @@ try {
     if ($managedProcessWasRunning -and -not [bool]$taskState.Exists) {
         throw 'Stop the foreground FarPilot Host before upgrading; its process-only mode cannot be restored safely'
     }
-    $shouldStartManagedHost = [bool]$taskState.Running -or $managedProcessWasRunning
+    if ($NativeBackground -or ($taskState.Exists -and $taskState.Arguments -ceq 'run --native')) {
+        if ($stagedLayout.Format -cne 'zip') { throw 'Native background mode requires the CLI and runner ZIP' }
+        if (-not $script:UseTestAdapters) {
+            if (-not (Test-RegularFile (Join-Path $Root 'host.json')) -or -not (Test-RegularFile (Join-Path $Root 'host-identity.json'))) {
+                throw 'Enroll this Host before enabling native background mode'
+            }
+            if ($processState | Where-Object { $_.ExecutablePath -ieq (Join-Path $Root 'preview\farpilot.exe') }) {
+                throw 'Stop the foreground preview Host before starting the managed Host'
+            }
+        }
+    }
+    $shouldStartManagedHost = $NativeBackground -or [bool]$taskState.Running -or $managedProcessWasRunning
     $installState = Get-FarPilotInstallState -Path $InstallStatePath -DefaultBinDir (Join-Path $Root 'bin')
 
     $releaseCreated = $false

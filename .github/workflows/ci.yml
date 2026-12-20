@@ -129,12 +129,26 @@ jobs:
         run: |
           $env:FARPILOT_TEST_BINARY = (Resolve-Path target/release/farpilot.exe)
           ./deploy/windows/test-install.ps1
+      - name: Package and check Windows preview
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./deploy/gateway/package-preview.ps1 -Build $env:GITHUB_SHA -Directory target/release
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'farpilot-preview-test'
+          $preview = Join-Path $env:LOCALAPPDATA 'FarPilot\preview'
+          New-Item -ItemType Directory -Force -Path $preview | Out-Null
+          Copy-Item target/release/farpilot.exe $preview
+          ./target/release/install.ps1
+          if (Test-Path "$env:LOCALAPPDATA\FarPilot\host.json") { throw 'Fresh installation must not enroll' }
       - name: Upload Windows Stage 0 binary
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v7
         with:
           name: farpilot-windows-x86_64-${{ github.sha }}
-          path: target/release/farpilot.exe
+          path: |
+            target/release/farpilot.exe
+            target/release/managed.zip
+            target/release/install.ps1
           if-no-files-found: error
           retention-days: 7
       - name: Install Linux static-build toolchain

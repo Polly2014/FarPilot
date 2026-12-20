@@ -121,6 +121,8 @@ For a custom directory, replace the path with the exact reviewed managed binary 
 
 ### Review pairing material
 
+Additional named native profiles use `~/.ssh/farpilot-machine-<lowercase-profile>/`. Revoke each device separately, then review that directory's key, public key, known-hosts file and config, plus the matching `Include` in `~/.ssh/config`. Do not delete the default profile to remove a named one.
+
 If you used experimental native pairing, revoke that device separately. Review `~/.ssh/farpilot_native_ed25519`, its `.pub` file, `~/.ssh/farpilot_native_known_hosts`, `~/.ssh/farpilot_native_config` and the corresponding `Include` in `~/.ssh/config`. These are independent of the terminal profile below.
 
 The Mac pairing flow can create these exact paths:

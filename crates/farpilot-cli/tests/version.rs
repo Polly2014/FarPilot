@@ -8,6 +8,9 @@ fn version_flag_prints_package_version() {
         .expect("farpilot binary should start");
 
     assert!(output.status.success());
-    assert_eq!(String::from_utf8_lossy(&output.stdout), "farpilot 0.1.0\n");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        concat!("farpilot ", env!("CARGO_PKG_VERSION"), "\n")
+    );
     assert!(output.stderr.is_empty());
 }

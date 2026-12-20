@@ -38,6 +38,9 @@ enum Command {
         code_or_url: String,
         #[arg(long)]
         native: bool,
+        /// Isolate a second native Machine's key, SSH profile and Herdr label.
+        #[arg(long, requires = "native")]
+        profile: Option<String>,
     },
     /// List paired client devices.
     Devices,
@@ -224,7 +227,8 @@ async fn main() -> anyhow::Result<()> {
         Command::Pair {
             code_or_url,
             native,
-        } => pair_cmd::pair(&code_or_url, native).await,
+            profile,
+        } => pair_cmd::pair(&code_or_url, native, profile.as_deref()).await,
         Command::Devices => device_cmd::list().await,
         Command::Revoke { device_id, yes } => device_cmd::revoke(&device_id, yes).await,
     }

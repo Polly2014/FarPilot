@@ -555,7 +555,7 @@ dependencies = [
 
 [[package]]
 name = "farpilot-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -577,7 +577,7 @@ dependencies = [
 
 [[package]]
 name = "farpilot-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -593,7 +593,7 @@ dependencies = [
 
 [[package]]
 name = "farpilot-gateway"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -617,7 +617,7 @@ dependencies = [
 
 [[package]]
 name = "farpilot-host"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -644,7 +644,7 @@ dependencies = [
 
 [[package]]
 name = "farpilot-host-runner"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "farpilot-host",

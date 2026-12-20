@@ -341,7 +341,7 @@ async fn start_windows(status_writer: Option<StatusWriter>) -> anyhow::Result<()
                 None,
             ))?;
         }
-        let connection = match client.connect_until_authenticated(&policy).await {
+        let mut connection = match client.connect_until_authenticated(&policy).await {
             Ok(connection) => connection,
             Err(error) => {
                 let category = ErrorCategory::classify(&error.to_string());
@@ -357,6 +357,7 @@ async fn start_windows(status_writer: Option<StatusWriter>) -> anyhow::Result<()
             }
         };
         if let Some(writer) = &status_writer {
+            connection.report_online_to(writer.clone(), generation, post_auth_attempt);
             writer.write(&ManagedStatus::new(
                 HostRuntimeState::Authenticated,
                 generation,

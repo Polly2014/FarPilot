@@ -1,0 +1,14 @@
+# Use instead of the stable /install.ps1 redirect on the preview HTTPS site.
+location = /install.ps1 {
+    alias /var/www/farpilot-preview/install.ps1;
+    types { }
+    default_type text/plain;
+    charset utf-8;
+    expires -1;
+}
+
+location ~ "^/downloads/([a-f0-9]{40})/(farpilot\.exe|managed\.zip)$" {
+    alias /var/www/farpilot-preview/$1/$2;
+    types { }
+    default_type application/octet-stream;
+}
