@@ -348,7 +348,11 @@ function Wait-FarPilotManagedHostOnline {
         }
         Start-Sleep -Milliseconds 250
     }
-    throw 'Timed out waiting for FarPilot managed Host to report fresh online status'
+    $taskInfo = Get-ScheduledTaskInfo -TaskName $TaskName -ErrorAction SilentlyContinue
+    $result = if ($null -ne $taskInfo) { $taskInfo.LastTaskResult } else { 'unknown' }
+    $runnerFile = Test-RegularFile $runnerStatusPath
+    $hostFile = Test-RegularFile $statusPath
+    throw "Timed out waiting for FarPilot managed Host to report fresh online status (task result=$result, runner status file=$runnerFile, host status file=$hostFile)"
 }
 
 function Invoke-CurlDownload {

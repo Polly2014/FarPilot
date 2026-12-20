@@ -107,6 +107,30 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "farpilot.exe --version failed" }
           & "target/release/farpilot-host-runner.exe" --version
           if ($LASTEXITCODE -ne 0) { throw "farpilot-host-runner.exe --version failed" }
+      - name: Verify real runner startup through the managed bin junction
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP ("fp-junction-" + [guid]::NewGuid())
+          $root = Join-Path $env:LOCALAPPDATA 'FarPilot'
+          $release = Join-Path $root 'releases\0.1.2-x86_64-pc-windows-msvc'
+          New-Item -Type Directory -Path $release -Force | Out-Null
+          Copy-Item target/release/farpilot.exe,target/release/farpilot-host-runner.exe $release
+          New-Item -Type Junction -Path "$root\bin" -Target $release | Out-Null
+          $runner = Start-Process "$root\bin\farpilot-host-runner.exe" -ArgumentList 'run','--native' -PassThru
+          try {
+            # The isolated CLI writes Starting before loading the deliberately absent registration.
+            for ($i = 0; $i -lt 100; $i++) {
+              if ($runner.HasExited) { throw "Runner exited: $($runner.ExitCode)" }
+              if ((Test-Path "$root\runtime\runner-status.json") -and (Test-Path "$root\runtime\host-status.json")) { break }
+              Start-Sleep -Milliseconds 100
+            }
+            $status = Get-Content "$root\runtime\host-status.json" -Raw | ConvertFrom-Json
+            if ($status.state -ne 'starting') { throw 'Host did not report startup' }
+            Get-Content "$root\runtime\runner-status.json" -Raw | ConvertFrom-Json | Select-Object runner_state
+          } finally {
+            if (-not $runner.HasExited) { $runner.Kill(); $runner.WaitForExit() }
+          }
       - name: Install PSScriptAnalyzer
         if: runner.os == 'Windows'
         shell: pwsh

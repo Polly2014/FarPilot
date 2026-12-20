@@ -90,6 +90,8 @@ The download site is not a default Gateway. A fresh install verifies and places 
 
 The Host checks for a Gateway response every 30 seconds and retries a stalled connection using bounded backoff. To check managed status, use `farpilot host status`. A reachable Host still requires a running compatible Herdr session.
 
+If background startup times out, keep the task result and the two status-file indicators from the error. Missing files mean no startup report was observed, not necessarily a network failure. The runner accepts the managed `bin` junction only when the resolved executables share a direct release directory under `%LOCALAPPDATA%\FarPilot\releases`. Use **S** for foreground operation while troubleshooting.
+
 CI uses [package-preview.ps1](deploy/gateway/package-preview.ps1) to embed the managed installer and pin both SHA-256 values in the [hosted template](deploy/gateway/install.ps1). Serve only the generated script: the [HTTPS locations](deploy/gateway/windows-preview.nginx) expect `install.ps1` and `<commit>/{farpilot.exe,managed.zip}` under `/var/www/farpilot-preview`. For a pinned release, run the matching `install.ps1` from that release:
 
 ```powershell

@@ -5,14 +5,13 @@ use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
-use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::ptr;
 use std::time::Instant;
 
 use farpilot_host::managed_status::StatusWriter;
 use farpilot_host_runner::backoff::RestartBackoff;
-use farpilot_host_runner::layout::resolve_sibling_cli;
+use farpilot_host_runner::layout::resolve_managed_cli;
 use farpilot_host_runner::log_rotation::rotate_if_needed;
 use farpilot_host_runner::status::{RunnerState, RunnerStatus};
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
@@ -52,15 +51,9 @@ impl Drop for OwnedHandle {
 pub fn run(native: bool) -> anyhow::Result<()> {
     let _mutex = acquire_mutex()?;
     let job = create_kill_on_close_job()?;
-    let executable = std::env::current_exe()?;
-    let release = executable
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("runner has no release directory"))?;
-    let releases = release
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("runner release has no releases directory"))?;
-    let cli = resolve_sibling_cli(&executable, releases)?;
-    let runtime = runtime_dir()?;
+    let root = farpilot_host::config::default_data_dir()?;
+    let cli = resolve_managed_cli(&std::env::current_exe()?, &root)?;
+    let runtime = root.join("runtime");
     fs::create_dir_all(&runtime)?;
     let status = runtime.join("host-status.json");
     let runner_status = StatusWriter::new(runtime.join("runner-status.json"))?;
@@ -152,12 +145,6 @@ fn create_kill_on_close_job() -> anyhow::Result<OwnedHandle> {
         return Err(io::Error::last_os_error().into());
     }
     Ok(handle)
-}
-
-fn runtime_dir() -> anyhow::Result<PathBuf> {
-    let local = std::env::var_os("LOCALAPPDATA")
-        .ok_or_else(|| anyhow::anyhow!("LOCALAPPDATA is not set"))?;
-    Ok(Path::new(&local).join("FarPilot").join("runtime"))
 }
 
 fn wide(value: &str) -> Vec<u16> {
