@@ -5,7 +5,7 @@
 ## 当前基线
 
 - Windows Host：0.1.2 已验证后台启动，Mac 原生 Herdr 能连接。尚未验证长期运行、重新登录和多台真实 Host。
-- 候选版本：0.1.3，[Polly2014/FarPilot#3](https://github.com/Polly2014/FarPilot/pull/3) 为草稿，参见 [CI 检查](https://github.com/Polly2014/FarPilot/pull/3/checks)。未合并、未发布、未部署。不要将候选命令当作现网功能。
+- 源码基线：0.1.3 预览版，见 [Polly2014/FarPilot#3](https://github.com/Polly2014/FarPilot/pull/3) 和 [CI 检查](https://github.com/Polly2014/FarPilot/pull/3/checks)。后续开发从 `main` 创建分支。合并源码不等于发布或部署，现网功能以实际安装的版本为准。
 - 兼容范围：Herdr TUI 0.9.5 / 协议 22。SSH 与 WSS 分段加密，Gateway 属于信任边界。
 
 ## 优先级与验收
