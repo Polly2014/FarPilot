@@ -9,14 +9,78 @@ async fn memory_store() -> GatewayStore {
 }
 
 #[tokio::test]
+async fn inventory_is_read_only_includes_unpaired_hosts_and_filters_revocations() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("inventory.db");
+    let url = format!("sqlite://{}", path.display());
+    assert!(GatewayStore::inventory(&url).await.is_err());
+    assert!(!path.exists());
+    let store = GatewayStore::connect(&url).await.unwrap();
+    let host = store.enroll_host("A", b"no-key-data").await.unwrap();
+    let second = store.enroll_host("B", b"another").await.unwrap();
+    let first = store
+        .add_device("one", "ssh-ed25519 AAAATEST")
+        .await
+        .unwrap();
+    store
+        .add_device("unpaired", "ssh-ed25519 AAAAOTHER")
+        .await
+        .unwrap();
+    store.grant_device(&first.id, &host.id).await.unwrap();
+    let token = PairingToken::generate(&host.id, SystemTime::now(), Duration::from_secs(60));
+    store
+        .insert_native_pairing_token(token.record())
+        .await
+        .unwrap();
+    let native = store
+        .consume_pairing_token_and_add_device(
+            token.secret(),
+            "two",
+            "ssh-ed25519 AAAANATIVE",
+            SystemTime::now(),
+        )
+        .await
+        .unwrap();
+    assert!(store.grant_device(&native.id, &second.id).await.is_err());
+    assert!(
+        !store
+            .device_can_access(&native.id, &second.id)
+            .await
+            .unwrap()
+    );
+    let result = GatewayStore::inventory(&url).await.unwrap();
+    assert_eq!(
+        (
+            result.hosts.len(),
+            result.devices.len(),
+            result.grants.len()
+        ),
+        (2, 3, 2)
+    );
+    let text = serde_json::to_string(&result).unwrap();
+    assert!(
+        !text.contains("ssh-ed25519")
+            && !text.contains(token.secret())
+            && !text.contains("fingerprint")
+    );
+    store.revoke_device(&first.id).await.unwrap();
+    let result = GatewayStore::inventory(&url).await.unwrap();
+    assert_eq!(result.devices.len(), 2);
+    assert_eq!(result.grants.len(), 1);
+    assert_eq!(result.grants[0].device_id, native.id);
+    assert_eq!(result.grants[0].host_id, host.id);
+    assert!(result.grants[0].native);
+}
+
+#[tokio::test]
 async fn device_grants_are_revocable() {
     let store = memory_store().await;
     let host = store
-        .enroll_host("Company DevBox", b"host-public-key")
+        .enroll_host("Lab DevBox", b"host-public-key")
         .await
         .unwrap();
     let device = store
-        .add_device("Baoli MacBook", "ssh-ed25519 AAAATEST mac")
+        .add_device("Lab client", "ssh-ed25519 AAAATEST mac")
         .await
         .unwrap();
 
@@ -31,7 +95,7 @@ async fn device_grants_are_revocable() {
 async fn revoked_device_cannot_be_regranted() {
     let store = memory_store().await;
     let host = store
-        .enroll_host("Company DevBox", b"host-public-key")
+        .enroll_host("Lab DevBox", b"host-public-key")
         .await
         .unwrap();
     let device = store
@@ -51,7 +115,7 @@ async fn revoked_device_cannot_be_regranted() {
 async fn pairing_consumption_atomically_adds_device_grant_and_audit() {
     let store = memory_store().await;
     let host = store
-        .enroll_host("Company DevBox", b"host-public-key")
+        .enroll_host("Lab DevBox", b"host-public-key")
         .await
         .unwrap();
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
@@ -61,7 +125,7 @@ async fn pairing_consumption_atomically_adds_device_grant_and_audit() {
     let device = store
         .consume_pairing_token_and_add_device(
             token.secret(),
-            "Baoli iPhone",
+            "Lab phone",
             "ssh-ed25519 AAAAPHONE phone",
             now,
         )
@@ -93,7 +157,7 @@ async fn pairing_consumption_atomically_adds_device_grant_and_audit() {
 async fn pairing_token_can_only_win_one_concurrent_claim() {
     let store = memory_store().await;
     let host = store
-        .enroll_host("Company DevBox", b"host-public-key")
+        .enroll_host("Lab DevBox", b"host-public-key")
         .await
         .unwrap();
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);

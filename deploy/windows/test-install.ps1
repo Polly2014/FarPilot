@@ -153,6 +153,7 @@ function Invoke-InstallerProcess {
         [string]$Sha256,
         [switch]$DryRun,
         [switch]$EnableStartupTask,
+        [switch]$NativeBackground,
         [string]$FailAfter = '',
         [int]$Retain = 3,
         [string]$InstallDir = ''
@@ -169,6 +170,7 @@ function Invoke-InstallerProcess {
         '-Retain', [string]$Retain
     )
     if (-not $EnableStartupTask) { $arguments += '-NoStartupTask' }
+    if ($NativeBackground) { $arguments += '-NativeBackground' }
     if (-not [string]::IsNullOrWhiteSpace($InstallDir)) { $arguments += @('-InstallDir', $InstallDir) }
     if ($DryRun) { $arguments += '-DryRun' }
     if (-not [string]::IsNullOrWhiteSpace($FailAfter)) { $arguments += @('-TestFailAfter', $FailAfter) }
@@ -772,6 +774,15 @@ try {
     $noTask = Initialize-ScenarioRoot 'no-startup-task'
     Install-Fixture -Scenario $noTask -Package $packages['0.2.0'] -Version '0.2.0' | Out-Null
     Assert-True (-not [bool](Get-TestState -LocalAppData $noTask -Name 'task').Exists) 'NoStartupTask created a startup task'
+
+    $nativeScenario = Initialize-ScenarioRoot 'native-background'
+    $nativeResult = Invoke-InstallerProcess -LocalAppData $nativeScenario -PackagePath $validZip -Version '0.2.1' -Sha256 $validZipSha -EnableStartupTask -NativeBackground
+    Assert-Equal -Expected 0 -Actual $nativeResult.ExitCode -Message $nativeResult.Output
+    $nativeTask = Get-TestState -LocalAppData $nativeScenario -Name 'task'
+    Assert-Equal -Expected 'run --native' -Actual $nativeTask.Arguments -Message 'Native opt-in missing'
+    Assert-True $nativeTask.Running 'Native opt-in did not start the managed Host'
+    Install-Fixture -Scenario $nativeScenario -Package $validZip -Version '0.2.1' -EnableStartupTask | Out-Null
+    Assert-Equal -Expected 'run --native' -Actual (Get-TestState -LocalAppData $nativeScenario -Name 'task').Arguments -Message 'Upgrade lost native opt-in'
 
     # A prior running legacy CLI task is migrated to the runner and restarted after activation.
     $runningTask = Initialize-ScenarioRoot 'running-task'

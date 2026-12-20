@@ -100,7 +100,7 @@ See the [Privacy policy](privacy-policy.md).
 
 ## Security reporting
 
-Security reports are accepted privately through GitHub Security Advisories after the repository becomes public. Credentials, keys, live pairing tokens, internal hostnames, company data, and exploit details must not be posted in public issues.
+Security reports are accepted privately through GitHub Security Advisories. Credentials, keys, live pairing tokens, internal hostnames, private data, and exploit details must not be posted in public issues.
 
 See the [Security policy](../SECURITY.md).
 

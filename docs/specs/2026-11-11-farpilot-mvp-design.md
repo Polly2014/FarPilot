@@ -21,7 +21,7 @@ The long-term abstraction is runtime-neutral: Herdr is the first adapter, not pa
 
 ## 2. Goals
 
-The MVP must let Polly:
+The MVP must let a user:
 
 1. Run Herdr and coding agents natively in PowerShell on a Windows 11 DevBox.
 2. Reach that Herdr session from a Mac terminal through a public Azure VM.
@@ -48,11 +48,11 @@ The MVP will not provide:
 
 ## 4. Deployment stages
 
-### Stage 0 — Polly private deployment
+### Stage 0 — Reference deployment
 
-- Gateway: Polly's existing Azure VM.
-- Host: Polly's company Windows 11 DevBox.
-- Clients: Polly's MacBook and iPhone.
+- Gateway: a Linux VM.
+- Host: a Windows 11 DevBox.
+- Clients: a Mac and an iPhone.
 - Scope: one user, one Gateway, one primary DevBox, a small number of devices.
 - Purpose: verify that FarPilot is useful in daily work before expanding scope.
 
@@ -145,7 +145,7 @@ Named Herdr sessions, direct Socket API control, rich agent status, and non-inte
 
 ### 6.1 Gateway deployment
 
-Stage 0 installs Gateway on Polly's Azure VM. Stage 1 packages the same service as a documented self-host deployment with:
+Stage 0 installs Gateway on a Linux VM. Stage 1 packages the same service as a documented self-host deployment with:
 
 - a dedicated Linux user;
 - system OpenSSH configuration for the restricted `farpilot` account;
@@ -272,7 +272,6 @@ Application-level end-to-end encryption that hides terminal content from a hoste
 - Terminal payloads, prompts, repository contents, and environment values are excluded from application logs.
 - Audit records contain identities, action type, timestamps, outcome, and coarse byte counts only.
 - Gateway and Host reject unsupported protocol versions explicitly.
-- Corporate policy approval remains a deployment prerequisite; user-space installation is not treated as permission to bypass policy.
 
 ## 10. Failure handling
 

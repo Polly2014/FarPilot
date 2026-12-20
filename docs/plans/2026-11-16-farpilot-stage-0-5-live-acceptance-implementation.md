@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Close every self-use acceptance path that is not blocked by code signing across Polly's real Gateway, Windows DevBox, Mac, and iPhone, while proving live upgrade and rollback without publishing a stable or preview Release.
+**Goal:** Verify upgrade and rollback across a test Gateway, Windows Host, Mac and iPhone without publishing a stable or preview Release. Exclude cases blocked by code signing.
 
 **Architecture:** Preparation is committed and verified before any live mutation. Window A deploys the reviewed CRT Gateway binary and closes real browser/Moshi acceptance; Window B uses loopback-only HTTPS manifests to exercise production installers, upgrades the live Gateway from committed version 0.1.0 to committed version 0.1.1, then injects a private test-only 0.1.2 startup failure to prove automatic rollback. Each window has a separate explicit authorization gate and fail-closed rollback rules.
 
@@ -136,7 +136,7 @@ git commit -m "docs: record SignPath outcome and Stage 0.5 design"
 git push -u origin stage05/live-acceptance
 ```
 
-Expected: the branch is pushed; `main` is unchanged unless Polly separately authorizes merge.
+Expected: the branch is pushed and `main` remains unchanged.
 
 ---
 

@@ -6,6 +6,41 @@ use uuid::Uuid;
 use crate::limits::{MAX_CONTROL_FRAME_BYTES, MAX_TERMINAL_FRAME_BYTES, PROTOCOL_VERSION};
 
 const TERMINAL_HEADER_BYTES: usize = 2 + 16;
+pub const NATIVE_CHECK_HEADER: &str = "x-farpilot-native-check";
+pub const NATIVE_PAIR_HEADER: &str = "x-farpilot-native-pair";
+pub const NATIVE_BRIDGE_VALUE: &str = "bridge-herdr-0.9.5";
+pub const NATIVE_HERDR_VERSION: &str = "0.9.5";
+pub const NATIVE_HERDR_PROTOCOL: u64 = 22;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeSupport {
+    Disabled,
+    Check,
+    Bridge,
+}
+
+/// Local readiness only. No executable paths, session names or command arguments.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeReport {
+    pub running: bool,
+    pub client_bridge: bool,
+    pub endpoint_compatible: bool,
+    pub detached_server: bool,
+    pub surface_interest: bool,
+    pub health_check: bool,
+}
+
+impl NativeReport {
+    pub fn ready(&self) -> bool {
+        self.running
+            && self.client_bridge
+            && self.endpoint_compatible
+            && self.detached_server
+            && self.surface_interest
+            && self.health_check
+    }
+}
 
 /// A versioned control message exchanged by Gateway and Host.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -26,6 +61,16 @@ pub enum ControlFrame {
     HostReady {
         host_id: String,
     },
+    NativeCheck {
+        request_id: Uuid,
+    },
+    NativeResult {
+        request_id: Uuid,
+        status: Option<NativeReport>,
+    },
+    NativePairingCreate {
+        request_id: Uuid,
+    },
     PairingCreate {
         request_id: Uuid,
     },
@@ -34,6 +79,10 @@ pub enum ControlFrame {
         pairing_url: String,
         secret: String,
         expires_at_ms: u64,
+    },
+    NativeOpen {
+        channel_id: Uuid,
+        device_id: String,
     },
     SessionOpen {
         channel_id: Uuid,

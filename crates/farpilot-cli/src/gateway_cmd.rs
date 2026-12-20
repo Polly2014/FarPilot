@@ -57,6 +57,35 @@ mod unix {
         Ok(())
     }
 
+    pub async fn native_check(
+        device_id: String,
+        host_id: String,
+        socket_path: &Path,
+    ) -> anyhow::Result<()> {
+        let mut stream = UnixStream::connect(socket_path)
+            .await
+            .context("connect to Gateway socket")?;
+        write_frame(
+            &mut stream,
+            &LocalAttachFrame::NativeCheck { device_id, host_id },
+        )
+        .await?;
+        match tokio::time::timeout(std::time::Duration::from_secs(15), read_frame(&mut stream))
+            .await??
+        {
+            Some(LocalAttachFrame::NativeResult(status)) => {
+                println!("{}", serde_json::to_string(&status)?);
+                anyhow::ensure!(
+                    status.ready(),
+                    "Host Herdr is not ready for native Machine mode"
+                );
+                Ok(())
+            }
+            Some(LocalAttachFrame::Error(message)) => bail!("{message}"),
+            _ => bail!("missing native check response"),
+        }
+    }
+
     pub async fn run_attach(device_id: &str, socket_path: &Path) -> anyhow::Result<()> {
         let _raw_mode = RawModeGuard::enable_required()?;
         let stream = UnixStream::connect(socket_path)
@@ -181,7 +210,7 @@ mod unix {
 }
 
 #[cfg(unix)]
-pub use unix::{run_attach, run_serve};
+pub use unix::{native_check, run_attach, run_serve};
 
 pub async fn create_enrollment(database_url: &str) -> anyhow::Result<String> {
     use std::time::{Duration, SystemTime};

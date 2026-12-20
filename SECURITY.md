@@ -10,7 +10,7 @@ After public releases begin, this section will list supported release versions a
 
 Use GitHub's **Report a vulnerability** flow to open a private report through GitHub Security Advisories for `Polly2014/FarPilot`.
 
-Do not place vulnerabilities, credentials, private keys, live pairing/enrollment tokens, internal hostnames, company data, or exploit details in a public issue or discussion.
+Do not place vulnerabilities, credentials, private keys, live pairing/enrollment tokens, internal hostnames, private data, or exploit details in a public issue or discussion.
 
 If GitHub private reporting is unavailable, contact the repository owner through the public profile without including sensitive details in the first message.
 

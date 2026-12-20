@@ -5,6 +5,7 @@ pub mod config;
 pub mod herdr;
 pub mod identity_store;
 pub mod managed_status;
+pub mod native;
 pub mod pty;
 pub mod reconnect;
 pub mod session;

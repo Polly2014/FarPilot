@@ -5,6 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use axum::Router;
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::http::HeaderMap;
 use axum::response::Response;
 use axum::routing::get;
 use base64::Engine;
@@ -68,11 +69,32 @@ pub fn build_host_ws_router(state: HostWsState) -> Router {
         .with_state(state)
 }
 
-async fn upgrade_host(State(state): State<HostWsState>, upgrade: WebSocketUpgrade) -> Response {
-    upgrade.on_upgrade(move |socket| handle_host(socket, state))
+async fn upgrade_host(
+    State(state): State<HostWsState>,
+    headers: HeaderMap,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    use farpilot_core::frame::{NATIVE_BRIDGE_VALUE, NATIVE_CHECK_HEADER, NativeSupport};
+    let native = match headers
+        .get(NATIVE_CHECK_HEADER)
+        .and_then(|v| v.to_str().ok())
+    {
+        Some(NATIVE_BRIDGE_VALUE) => NativeSupport::Bridge,
+        Some("1") => NativeSupport::Check,
+        _ => NativeSupport::Disabled,
+    };
+    let pairing = headers
+        .get(farpilot_core::frame::NATIVE_PAIR_HEADER)
+        .is_some_and(|v| v == "1");
+    upgrade.on_upgrade(move |socket| handle_host(socket, state, native, pairing))
 }
 
-async fn handle_host(mut socket: WebSocket, state: HostWsState) {
+async fn handle_host(
+    mut socket: WebSocket,
+    state: HostWsState,
+    native: farpilot_core::frame::NativeSupport,
+    pairing: bool,
+) {
     let Some(ControlFrame::HostHello {
         host_id,
         public_key,
@@ -150,6 +172,39 @@ async fn handle_host(mut socket: WebSocket, state: HostWsState) {
         return;
     }
 
+    // A one-shot invitation must not take over the running Host's relay connection.
+    if pairing {
+        if send_control(
+            &mut socket,
+            &ControlFrame::HostReady {
+                host_id: host_id.clone(),
+            },
+        )
+        .await
+        .is_ok()
+            && let Some(ControlFrame::NativePairingCreate { request_id }) =
+                receive_control(&mut socket, state.handshake_timeout).await
+        {
+            let now = SystemTime::now();
+            let lifetime = Duration::from_secs(300);
+            let token = PairingToken::generate(&host_id, now, lifetime);
+            if state
+                .store
+                .insert_native_pairing_token(token.record())
+                .await
+                .is_ok()
+            {
+                let response = ControlFrame::PairingCreated {
+                    request_id,
+                    pairing_url: format!("{}/pair/{}", state.pairing_base_url, token.secret()),
+                    secret: token.secret().to_owned(),
+                    expires_at_ms: system_time_ms(now + lifetime),
+                };
+                let _ = send_control(&mut socket, &response).await;
+            }
+        }
+        return;
+    }
     let generation = Uuid::new_v4();
     let (cancel_tx, mut cancel_rx) = watch::channel(false);
     if let Some((_, previous)) = state
@@ -173,7 +228,12 @@ async fn handle_host(mut socket: WebSocket, state: HostWsState) {
         return;
     }
 
-    let mut registered = state.broker.register_host(&host_id).await;
+    use farpilot_core::frame::NativeSupport;
+    let mut registered = match native {
+        NativeSupport::Bridge => state.broker.register_bridge_host(&host_id).await,
+        NativeSupport::Check => state.broker.register_native_host(&host_id).await,
+        NativeSupport::Disabled => state.broker.register_host(&host_id).await,
+    };
     loop {
         tokio::select! {
             changed = cancel_rx.changed() => {

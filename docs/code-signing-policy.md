@@ -10,11 +10,13 @@ This required policy text records the intended post-approval attribution and doe
 
 ## Signed scope
 
-The initial signing scope is limited to the project-built Windows executable:
+The historical application artifact `farpilot-windows-x86_64.exe` is not a stable package. Stable Windows ZIPs require signatures on **both** project-built executables, `farpilot.exe` and `farpilot-host-runner.exe`.
 
-```text
-farpilot-windows-x86_64.exe
-```
+The stable tag workflow checks Authenticode validity, the approved `FARPILOT_WINDOWS_SIGNER_THUMBPRINT` repository variable and a timestamp certificate before packaging. Missing configuration, unsigned files or a mismatched signer stop publication. This verifies signatures; it does not produce them. No production signing step or credentials are configured. Manual build-only checks and unsigned feature-branch previews are not evidence of signing.
+
+Before the first stable tag, obtain provider approval for both files, configure the protected signing job and approved signer, verify a signed rehearsal, and review the resulting archive and manifest against the source commit. Do not tag a preview to test this gate.
+
+For a future application, collect public release history, independent adoption references, current CI results and the review process for both executables. Keep correspondence, private deployment details and signing credentials outside the repository. The [preview receipt](installer-security.md#preview-build-receipts) documents what was built; it does not establish independent adoption or satisfy the signature requirement.
 
 FarPilot does not use this signing process for:
 

@@ -37,7 +37,7 @@ FarPilot/
 │   └── gateway/
 │       ├── install.sh                         # Public full Gateway installer (`install-gateway.sh` asset)
 │       ├── farpilot-gateway.service
-│       ├── farpilot.polly.wang.nginx
+│       ├── gateway.example.nginx
 │       └── sshd_config.fragment
 ├── .github/workflows/
 │   ├── ci.yml                                 # Add installer/static tests on normal changes
@@ -900,7 +900,7 @@ git commit -m "feat: add one-command Gateway deployment"
 ### Task 6: Stable bootstrap redirects
 
 **Files:**
-- Modify: `deploy/gateway/farpilot.polly.wang.nginx`
+- Modify: `deploy/gateway/gateway.example.nginx`
 - Modify: `tests/security/deployment_assets.sh`
 - Modify: `docs/stage0-runbook.md`
 
@@ -953,7 +953,7 @@ Run:
 
 ```bash
 bash tests/security/deployment_assets.sh
-nginx -t -c "$(pwd)/deploy/gateway/farpilot.polly.wang.nginx"
+nginx -t -c "$(pwd)/deploy/gateway/gateway.example.nginx"
 ```
 
 If local `nginx -t` cannot use the standalone site fragment, run the repository's disposable Ubuntu/Nginx fixture instead of weakening the config.
@@ -965,7 +965,7 @@ Update `docs/stage0-runbook.md` to install the new site config and reload Nginx 
 - [ ] **Step 6: Commit checkpoint**
 
 ```bash
-git add deploy/gateway/farpilot.polly.wang.nginx tests/security/deployment_assets.sh docs/stage0-runbook.md
+git add deploy/gateway/gateway.example.nginx tests/security/deployment_assets.sh docs/stage0-runbook.md
 git commit -m "feat: expose stable installer endpoints"
 ```
 

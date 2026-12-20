@@ -4,10 +4,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bytes::Bytes;
-use farpilot_core::frame::{ControlFrame, SessionCloseReason, SessionRefusalReason, TerminalFrame};
+use farpilot_core::frame::{
+    ControlFrame, NativeReport, NativeSupport, SessionCloseReason, SessionRefusalReason,
+    TerminalFrame,
+};
 use farpilot_core::limits::{MAX_CHANNELS_PER_HOST, MAX_PENDING_BYTES_PER_CHANNEL};
 use thiserror::Error;
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::{Mutex, mpsc, oneshot};
+use tokio::time::{Duration, timeout};
 use uuid::Uuid;
 
 use crate::store::GatewayStore;
@@ -29,6 +33,8 @@ struct BrokerState {
 
 struct HostEntry {
     generation: Uuid,
+    native: NativeSupport,
+    pending_check: Option<(Uuid, oneshot::Sender<Option<NativeReport>>)>,
     commands: mpsc::Sender<HostCommand>,
     channels: HashSet<Uuid>,
 }
@@ -48,6 +54,18 @@ impl SessionBroker {
     }
 
     pub async fn register_host(&self, host_id: &str) -> RegisteredHost {
+        self.register(host_id, NativeSupport::Disabled).await
+    }
+
+    pub async fn register_native_host(&self, host_id: &str) -> RegisteredHost {
+        self.register(host_id, NativeSupport::Check).await
+    }
+
+    pub async fn register_bridge_host(&self, host_id: &str) -> RegisteredHost {
+        self.register(host_id, NativeSupport::Bridge).await
+    }
+
+    async fn register(&self, host_id: &str, native: NativeSupport) -> RegisteredHost {
         let generation = Uuid::new_v4();
         let (sender, receiver) = mpsc::channel(HOST_COMMAND_CAPACITY);
         let mut state = self.state.lock().await;
@@ -56,6 +74,8 @@ impl SessionBroker {
             host_id.to_owned(),
             HostEntry {
                 generation,
+                native,
+                pending_check: None,
                 commands: sender,
                 channels: HashSet::new(),
             },
@@ -92,6 +112,96 @@ impl SessionBroker {
             .collect())
     }
 
+    pub(crate) async fn check_grant(
+        &self,
+        device_id: &str,
+        host_id: &str,
+    ) -> Result<(), BrokerError> {
+        if !self.store.device_can_access(device_id, host_id).await? {
+            return Err(BrokerError::Unauthorized);
+        }
+        Ok(())
+    }
+
+    pub async fn native_status(
+        &self,
+        device_id: &str,
+        host_id: &str,
+    ) -> Result<NativeReport, BrokerError> {
+        Ok(self
+            .probe(device_id, host_id, NativeSupport::Check)
+            .await?
+            .0)
+    }
+
+    pub(crate) async fn probe(
+        &self,
+        device_id: &str,
+        host_id: &str,
+        required: NativeSupport,
+    ) -> Result<(NativeReport, Uuid), BrokerError> {
+        if !self.store.device_can_access(device_id, host_id).await? {
+            return Err(BrokerError::Unauthorized);
+        }
+        let (sender, receiver) = oneshot::channel();
+        let generation = {
+            let mut state = self.state.lock().await;
+            let host = state
+                .hosts
+                .get_mut(host_id)
+                .ok_or(BrokerError::HostOffline)?;
+            if host.native == NativeSupport::Disabled
+                || (required == NativeSupport::Bridge && host.native != required)
+            {
+                return Err(BrokerError::NativeUnsupported);
+            }
+            if host
+                .pending_check
+                .as_ref()
+                .is_some_and(|(_, tx)| !tx.is_closed())
+            {
+                return Err(BrokerError::HostBusy);
+            }
+            let request_id = Uuid::new_v4();
+            host.commands
+                .try_send(HostCommand::Control(ControlFrame::NativeCheck {
+                    request_id,
+                }))
+                .map_err(|_| BrokerError::HostBusy)?;
+            host.pending_check = Some((request_id, sender));
+            host.generation
+        };
+        let result = timeout(Duration::from_secs(12), receiver)
+            .await
+            .map_err(|_| BrokerError::NativeTimeout)?
+            .map_err(|_| BrokerError::HostOffline)?;
+        if !self.store.device_can_access(device_id, host_id).await? {
+            return Err(BrokerError::Unauthorized);
+        }
+        verify_generation(&*self.state.lock().await, host_id, generation)?;
+        Ok((result.ok_or(BrokerError::NativeUnavailable)?, generation))
+    }
+
+    pub async fn open_native(
+        &self,
+        device_id: &str,
+        host_id: &str,
+    ) -> Result<AttachHandle, BrokerError> {
+        let (status, generation) = self
+            .probe(device_id, host_id, NativeSupport::Bridge)
+            .await?;
+        if !status.ready() {
+            return Err(BrokerError::NativeUnavailable);
+        }
+        self.open_channel(device_id, host_id, Some(generation), |channel_id| {
+            ControlFrame::NativeOpen {
+                channel_id,
+                device_id: device_id.to_owned(),
+            }
+        })
+        .await
+    }
+
     pub async fn open(
         &self,
         device_id: &str,
@@ -99,11 +209,32 @@ impl SessionBroker {
         cols: u16,
         rows: u16,
     ) -> Result<AttachHandle, BrokerError> {
+        self.open_channel(device_id, host_id, None, |channel_id| {
+            ControlFrame::SessionOpen {
+                channel_id,
+                device_id: device_id.to_owned(),
+                cols,
+                rows,
+            }
+        })
+        .await
+    }
+
+    async fn open_channel(
+        &self,
+        device_id: &str,
+        host_id: &str,
+        generation: Option<Uuid>,
+        frame: impl FnOnce(Uuid) -> ControlFrame,
+    ) -> Result<AttachHandle, BrokerError> {
         if !self.store.device_can_access(device_id, host_id).await? {
             return Err(BrokerError::Unauthorized);
         }
 
         let mut state = self.state.lock().await;
+        if let Some(generation) = generation {
+            verify_generation(&state, host_id, generation)?;
+        }
         let host = state
             .hosts
             .get_mut(host_id)
@@ -115,12 +246,7 @@ impl SessionBroker {
         let (events, receiver) = mpsc::channel(CLIENT_EVENT_CAPACITY);
         let pending_bytes = Arc::new(AtomicUsize::new(0));
         host.commands
-            .try_send(HostCommand::Control(ControlFrame::SessionOpen {
-                channel_id,
-                device_id: device_id.to_owned(),
-                cols,
-                rows,
-            }))
+            .try_send(HostCommand::Control(frame(channel_id)))
             .map_err(|_| BrokerError::HostBusy)?;
         host.channels.insert(channel_id);
         state.channels.insert(
@@ -145,9 +271,27 @@ impl SessionBroker {
         generation: Uuid,
         frame: ControlFrame,
     ) -> Result<(), BrokerError> {
-        let channel_id = frame_channel_id(&frame).ok_or(BrokerError::InvalidHostFrame)?;
         let mut state = self.state.lock().await;
         verify_generation(&state, host_id, generation)?;
+        if let ControlFrame::NativeResult { request_id, status } = frame {
+            let host = state
+                .hosts
+                .get_mut(host_id)
+                .ok_or(BrokerError::HostOffline)?;
+            if !host
+                .pending_check
+                .as_ref()
+                .is_some_and(|(id, _)| *id == request_id)
+            {
+                return Err(BrokerError::InvalidHostFrame);
+            }
+            let (_, tx) = host
+                .pending_check
+                .take()
+                .ok_or(BrokerError::InvalidHostFrame)?;
+            return tx.send(status).map_err(|_| BrokerError::NativeTimeout);
+        }
+        let channel_id = frame_channel_id(&frame).ok_or(BrokerError::InvalidHostFrame)?;
         let channel = state
             .channels
             .get(&channel_id)
@@ -390,6 +534,12 @@ pub enum AttachEvent {
 
 #[derive(Debug, Error)]
 pub enum BrokerError {
+    #[error("Host has not enabled native checks")]
+    NativeUnsupported,
+    #[error("Host native check timed out")]
+    NativeTimeout,
+    #[error("Host could not inspect local Herdr")]
+    NativeUnavailable,
     #[error("device is not authorized for Host")]
     Unauthorized,
     #[error("Host is offline")]

@@ -63,10 +63,15 @@ fn resolve_executable_on_path(name: &str, path: Option<OsString>) -> io::Result<
     ))
 }
 
-pub async fn setup(gateway: Url, enrollment_code: &str, name: &str) -> anyhow::Result<()> {
+pub async fn setup(
+    gateway: Url,
+    enrollment_code: &str,
+    name: &str,
+    native: bool,
+) -> anyhow::Result<()> {
     #[cfg(not(windows))]
     {
-        let _ = (gateway, enrollment_code, name);
+        let _ = (gateway, enrollment_code, name, native);
         anyhow::bail!("host setup currently requires native Windows")
     }
     #[cfg(windows)]
@@ -78,10 +83,17 @@ pub async fn setup(gateway: Url, enrollment_code: &str, name: &str) -> anyhow::R
         let data_dir = default_data_dir()?;
         let identity_path = data_dir.join("host-identity.json");
         let config_path = data_dir.join("host.json");
+        anyhow::ensure!(
+            !config_path.try_exists()?,
+            "Host configuration already exists; use host status or host pair instead"
+        );
+        let herdr_executable = resolve_executable_on_path("herdr.exe", std::env::var_os("PATH"))?;
         let identity_store = FileIdentityStore::new(identity_path, DpapiProtector);
         let identity = identity_store.load_or_create()?;
         let enrollment_url = gateway.join("v1/hosts/enroll")?;
-        let response = reqwest::Client::new()
+        let response = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?
             .post(enrollment_url)
             .json(&EnrollRequest {
                 enrollment_token: enrollment_code,
@@ -102,10 +114,14 @@ pub async fn setup(gateway: Url, enrollment_code: &str, name: &str) -> anyhow::R
             gateway_https: gateway,
             host_id: enrolled.host_id.clone(),
             display_name: enrolled.display_name,
-            herdr_executable: resolve_executable_on_path("herdr.exe", std::env::var_os("PATH"))?,
+            herdr_executable,
             herdr_session: Some("default".into()),
         };
         config.save(&config_path)?;
+        if native {
+            println!("Host enrolled. Start native mode and use host pair --native when ready.");
+            return Ok(());
+        }
 
         let secret = identity.to_secret_bytes();
         let client_identity = farpilot_core::identity::HostIdentity::from_secret_bytes(&secret);
@@ -126,9 +142,10 @@ pub async fn setup(gateway: Url, enrollment_code: &str, name: &str) -> anyhow::R
     }
 }
 
-pub async fn pair() -> anyhow::Result<()> {
+pub async fn pair(native: bool) -> anyhow::Result<()> {
     #[cfg(not(windows))]
     {
+        let _ = native;
         anyhow::bail!("host pair currently requires native Windows")
     }
     #[cfg(windows)]
@@ -141,14 +158,18 @@ pub async fn pair() -> anyhow::Result<()> {
         let config = HostConfig::load(&data_dir.join("host.json"))?;
         let identity = FileIdentityStore::new(data_dir.join("host-identity.json"), DpapiProtector)
             .load_or_create()?;
-        let mut connection = HostClient::new(
+        let client = HostClient::new(
             config.gateway_wss()?.as_str(),
             config.host_id,
             identity,
             TransportSecurity::RequireTls,
-        )?
-        .connect_once()
-        .await?;
+        )?;
+        if native {
+            let invitation = client.create_native_pairing().await?;
+            println!("Mac: farpilot pair --native {}", invitation.pairing_url);
+            return Ok(());
+        }
+        let mut connection = client.connect_once().await?;
         let invitation = connection.create_pairing().await?;
         println!("Pairing URL: {}", invitation.pairing_url);
         println!("Expires at: {}", invitation.expires_at_ms);
@@ -160,6 +181,7 @@ pub async fn pair() -> anyhow::Result<()> {
 
 #[derive(Serialize)]
 struct SanitizedRuntimeStatus {
+    enrollment: &'static str,
     runner_state: String,
     host_state: String,
     restart_count: u32,
@@ -167,24 +189,47 @@ struct SanitizedRuntimeStatus {
     updated_at_ms: u64,
 }
 
-fn load_sanitized_runtime_status(data_dir: &std::path::Path) -> SanitizedRuntimeStatus {
+fn read_status<T: serde::de::DeserializeOwned>(
+    path: &std::path::Path,
+) -> anyhow::Result<Option<T>> {
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            Ok(Some(serde_json::from_slice(&bytes).map_err(|_| {
+                anyhow::anyhow!("invalid FarPilot runtime status")
+            })?))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn load_sanitized_runtime_status(
+    data_dir: &std::path::Path,
+) -> anyhow::Result<SanitizedRuntimeStatus> {
+    let enrollment = match (
+        data_dir.join("host.json").try_exists()?,
+        data_dir.join("host-identity.json").try_exists()?,
+    ) {
+        (true, true) => "configured",
+        (false, false) => "not_enrolled",
+        _ => "incomplete",
+    };
     let runtime = data_dir.join("runtime");
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
         .unwrap_or(0);
-    let host = std::fs::read(runtime.join("host-status.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<ManagedStatus>(&bytes).ok());
-    let runner = std::fs::read(runtime.join("runner-status.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
-    let runner_state = runner
-        .as_ref()
-        .and_then(|value| value.get("runner_state"))
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("not_running")
-        .to_owned();
+    let host = read_status::<ManagedStatus>(&runtime.join("host-status.json"))?;
+    let runner = read_status::<serde_json::Value>(&runtime.join("runner-status.json"))?;
+    let runner_state = match runner.as_ref().map(|v| v["runner_state"].as_str()) {
+        None => "not_running",
+        Some(Some(
+            s @ ("starting" | "running_child" | "waiting_to_restart" | "already_running"
+            | "fatal_error" | "stopping"),
+        )) => s,
+        _ => anyhow::bail!("invalid FarPilot runner state"),
+    }
+    .to_owned();
     let (host_state, restart_count, last_error_category, updated_at_ms) = match host {
         Some(status) if status.is_stale_at(now) => (
             "stale".to_owned(),
@@ -203,22 +248,32 @@ fn load_sanitized_runtime_status(data_dir: &std::path::Path) -> SanitizedRuntime
         ),
         None => ("unavailable".to_owned(), 0, None, 0),
     };
-    SanitizedRuntimeStatus {
+    Ok(SanitizedRuntimeStatus {
+        enrollment,
         runner_state,
         host_state,
         restart_count,
         last_error_category,
         updated_at_ms,
-    }
+    })
 }
 
 pub fn status(json: bool) -> anyhow::Result<()> {
     let data_dir = default_data_dir()?;
-    let runtime = load_sanitized_runtime_status(&data_dir);
+    let runtime = load_sanitized_runtime_status(&data_dir)?;
     if json {
         println!("{}", serde_json::to_string(&runtime)?);
         return Ok(());
     }
+    println!("Enrollment: {}", runtime.enrollment);
+    if runtime.enrollment == "not_enrolled" {
+        println!("Use farpilot host setup --help with your own Gateway invitation.");
+        return Ok(());
+    }
+    anyhow::ensure!(
+        runtime.enrollment == "configured",
+        "incomplete Host registration; check the original Windows account and enrollment files"
+    );
     let config = HostConfig::load(&data_dir.join("host.json"))?;
     println!("Host: {}", config.display_name);
     println!("Host ID: {}", config.host_id);
@@ -233,6 +288,27 @@ pub fn status(json: bool) -> anyhow::Result<()> {
             .last_error_category
             .map(|category| format!("{category:?}").to_ascii_lowercase())
             .unwrap_or_else(|| "none".to_owned())
+    );
+    Ok(())
+}
+
+pub async fn native_check() -> anyhow::Result<()> {
+    let path = default_data_dir()?.join("host.json");
+    let target = if path.try_exists()? {
+        let config = HostConfig::load(&path)?;
+        anyhow::ensure!(
+            config.herdr_executable.is_absolute(),
+            "expected an absolute Herdr path"
+        );
+        farpilot_host::herdr::HerdrConfig::new(config.herdr_executable, config.herdr_session)?
+    } else {
+        farpilot_host::herdr::HerdrConfig::new("herdr".into(), Some("default".into()))?
+    };
+    let status = farpilot_host::native::inspect_bridge(&target).await?;
+    println!("{}", serde_json::to_string(&status)?);
+    anyhow::ensure!(
+        status.ready(),
+        "local Herdr is not ready for native Machine mode"
     );
     Ok(())
 }
@@ -294,6 +370,13 @@ async fn start_windows(status_writer: Option<StatusWriter>) -> anyhow::Result<()
         identity,
         TransportSecurity::RequireTls,
     )?;
+    let client = if std::env::var("FARPILOT_NATIVE_BRIDGE").as_deref() == Ok("1") {
+        client.with_native_bridge()
+    } else if std::env::var("FARPILOT_NATIVE_CHECK").as_deref() == Ok("1") {
+        client.with_native_checks()
+    } else {
+        client
+    };
     let policy = ReconnectPolicy::default();
     let herdr = HerdrConfig::new(config.herdr_executable, config.herdr_session)?;
     let mut post_auth_attempt: u32 = 0;
@@ -308,7 +391,7 @@ async fn start_windows(status_writer: Option<StatusWriter>) -> anyhow::Result<()
                 None,
             ))?;
         }
-        let connection = match client.connect_until_authenticated(&policy).await {
+        let mut connection = match client.connect_until_authenticated(&policy).await {
             Ok(connection) => connection,
             Err(error) => {
                 let category = ErrorCategory::classify(&error.to_string());
@@ -324,6 +407,7 @@ async fn start_windows(status_writer: Option<StatusWriter>) -> anyhow::Result<()
             }
         };
         if let Some(writer) = &status_writer {
+            connection.report_online_to(writer.clone(), generation, post_auth_attempt);
             writer.write(&ManagedStatus::new(
                 HostRuntimeState::Authenticated,
                 generation,

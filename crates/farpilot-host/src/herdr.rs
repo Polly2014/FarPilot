@@ -48,6 +48,26 @@ pub struct HerdrLaunch {
 }
 
 impl HerdrLaunch {
+    pub(crate) fn native_command(&self) -> tokio::process::Command {
+        let mut command = tokio::process::Command::new(&self.executable);
+        if let Some(session) = &self.session {
+            command.args(["--session", session]);
+        }
+        for name in [
+            "HERDR_SESSION",
+            "HERDR_SOCKET_PATH",
+            "HERDR_CLIENT_SOCKET_PATH",
+            "HERDR_PANE_ID",
+            "HERDR_ENV",
+        ] {
+            command.env_remove(name);
+        }
+        command
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true);
+        command
+    }
+
     pub fn executable(&self) -> &std::path::Path {
         &self.executable
     }

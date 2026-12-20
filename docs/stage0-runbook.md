@@ -1,5 +1,7 @@
 # FarPilot Stage 0 Runbook
 
+> Historical terminal-mode procedure. For current native pairing, the managed runner and the unsigned Windows preview, use the [current guide](../README.md). Do not apply Stage 0 startup-task or stable-release instructions to a preview installation.
+
 ## Prerequisites
 
 - A private Azure VM with DNS pointing to it.
@@ -8,7 +10,7 @@
 - Native Windows 11 DevBox can make outbound WSS connections on TCP 443.
 - Herdr is installed in the DevBox user's `PATH`.
 
-Never place real IPs, tokens, private keys, or company data in this repository.
+Never place real IPs, tokens, private keys, or private data in this repository.
 
 ## One-command installer status
 
@@ -122,7 +124,7 @@ Re-run the existing `/pair`, `/v1`, `/health`, and `/ws/host` checks after reloa
 1. Open a normal non-administrator PowerShell session.
 2. Run `irm https://farpilot.polly.wang/install.ps1 | iex` after the endpoint and first stable Release are verified. Use the pinned-version command from README when reproducing or rolling back a deployment.
 3. Confirm the managed layout exists under `%LOCALAPPDATA%\FarPilot\releases` and that `%LOCALAPPDATA%\FarPilot\current` and `bin` point to the selected complete release.
-4. Run `farpilot host setup --gateway https://<gateway-domain> --enrollment-code <code> --name "Company DevBox"`.
+4. Run `farpilot host setup --gateway https://<gateway-domain> --enrollment-code <code> --name "Lab DevBox"`.
 5. Confirm the printed pairing URL belongs to the expected Gateway domain.
 6. Confirm the current-user `FarPilot Host` task uses limited run level and points to `bin\farpilot.exe host start`. This direct console task is installed for recovery/logon convenience but is not yet accepted as a windowless unattended mode.
 7. For the verified Stage 0.5 operating mode, run `farpilot host start` from a normal non-administrator PowerShell and keep that process running and minimized.
@@ -237,7 +239,7 @@ The checked live rows were completed during the separately authorized 2026-11-18
 ## Logs
 
 - Gateway: `journalctl -u farpilot-gateway`.
-- Nginx: `/var/log/nginx/farpilot.polly.wang.*.log`.
+- Nginx: use the log locations configured for your own site.
 - Host: `%LOCALAPPDATA%\FarPilot` status/config only.
 
 Logs must not contain terminal payloads, prompts, repository content, private keys, or raw pairing tokens.

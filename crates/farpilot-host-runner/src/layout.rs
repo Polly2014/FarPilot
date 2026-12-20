@@ -2,6 +2,11 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+pub fn resolve_managed_cli(runner: &Path, root: &Path) -> io::Result<PathBuf> {
+    // Windows may report the bin junction rather than the actual release path.
+    resolve_sibling_cli(runner, &root.join("releases"))
+}
+
 pub fn resolve_sibling_cli(runner: &Path, releases: &Path) -> io::Result<PathBuf> {
     reject_symlink(runner, "runner")?;
     reject_symlink(releases, "releases")?;

@@ -141,7 +141,7 @@ async fn host_proof_deadline_closes_an_incomplete_handshake() {
     let store = GatewayStore::connect("sqlite::memory:").await.unwrap();
     let identity = HostIdentity::generate();
     let host = store
-        .enroll_host("Company DevBox", &identity.public_key().to_bytes())
+        .enroll_host("Lab DevBox", &identity.public_key().to_bytes())
         .await
         .unwrap();
     let state = HostWsState::new(store).with_handshake_timeout(Duration::from_millis(20));
@@ -181,11 +181,112 @@ async fn host_proof_deadline_closes_an_incomplete_handshake() {
 }
 
 #[tokio::test]
+async fn stalled_gateway_handshake_is_retryable() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let client = HostClient::new(
+        &format!("ws://{}/ws/host", listener.local_addr().unwrap()),
+        "lab".into(),
+        HostIdentity::generate(),
+        TransportSecurity::AllowInsecureLoopback,
+    )
+    .unwrap();
+    let connect = tokio::spawn(async move { client.connect_once().await });
+    let (_stalled, _) = listener.accept().await.unwrap();
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(35)).await;
+    let result = tokio::time::timeout(Duration::from_secs(1), connect)
+        .await
+        .expect("handshake never expired")
+        .unwrap();
+    assert_eq!(result.err().unwrap().kind(), ConnectionErrorKind::Transient);
+}
+
+#[tokio::test]
+async fn missing_pong_expires_a_half_open_host_connection() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let client = HostClient::new(
+        &format!("ws://{}/ws/host", listener.local_addr().unwrap()),
+        "lab".into(),
+        HostIdentity::generate(),
+        TransportSecurity::AllowInsecureLoopback,
+    )
+    .unwrap();
+    let connect = tokio::spawn(async move { client.connect_once().await.unwrap() });
+    let mut peer = tokio_tungstenite::accept_async(listener.accept().await.unwrap().0)
+        .await
+        .unwrap();
+    for response in [
+        ControlFrame::HostChallenge {
+            challenge: STANDARD.encode([7; 32]),
+            expires_at_ms: u64::MAX,
+        },
+        ControlFrame::HostReady {
+            host_id: "lab".into(),
+        },
+    ] {
+        peer.next().await.unwrap().unwrap();
+        let text = String::from_utf8(FrameCodec::encode_control(&response).unwrap()).unwrap();
+        peer.send(Message::Text(text.into())).await.unwrap();
+    }
+    let mut connection = connect.await.unwrap();
+    let folder = tempdir().unwrap();
+    let status = folder.path().join("host-status.json");
+    connection.report_online_to(
+        farpilot_host::managed_status::StatusWriter::new(status.clone()).unwrap(),
+        2,
+        1,
+    );
+    tokio::time::pause();
+    let runtime =
+        tokio::spawn(connection.run_herdr(HerdrConfig::new("herdr".into(), None).unwrap()));
+    tokio::task::yield_now().await;
+    tokio::time::advance(Duration::from_secs(31)).await;
+    let ping = peer.next().await.unwrap().unwrap();
+    let ControlFrame::Ping { nonce } = FrameCodec::decode_control(&ping.into_data()).unwrap()
+    else {
+        panic!("missing heartbeat")
+    };
+    let pong = FrameCodec::encode_control(&ControlFrame::Pong { nonce }).unwrap();
+    peer.send(Message::Text(String::from_utf8(pong).unwrap().into()))
+        .await
+        .unwrap();
+    tokio::time::resume();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !status.exists() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let report: farpilot_host::managed_status::ManagedStatus =
+        serde_json::from_slice(&std::fs::read(status).unwrap()).unwrap();
+    assert_eq!(report.connection_generation, 2);
+    assert_eq!(
+        report.state,
+        farpilot_host::managed_status::HostRuntimeState::Online
+    );
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(31)).await;
+    let ping = peer.next().await.unwrap().unwrap();
+    assert!(matches!(
+        FrameCodec::decode_control(&ping.into_data()).unwrap(),
+        ControlFrame::Ping { .. }
+    ));
+    tokio::time::advance(Duration::from_secs(31)).await;
+    let error = tokio::time::timeout(Duration::from_secs(2), runtime)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.kind(), ConnectionErrorKind::Transient);
+}
+
+#[tokio::test]
 async fn host_authenticates_with_challenge_response() {
     let store = GatewayStore::connect("sqlite::memory:").await.unwrap();
     let identity = HostIdentity::generate();
     let host = store
-        .enroll_host("Company DevBox", &identity.public_key().to_bytes())
+        .enroll_host("Lab DevBox", &identity.public_key().to_bytes())
         .await
         .unwrap();
     let secret = identity.to_secret_bytes();
@@ -213,7 +314,7 @@ async fn wrong_host_key_is_a_permanent_authentication_failure() {
     let store = GatewayStore::connect("sqlite::memory:").await.unwrap();
     let enrolled = HostIdentity::generate();
     let host = store
-        .enroll_host("Company DevBox", &enrolled.public_key().to_bytes())
+        .enroll_host("Lab DevBox", &enrolled.public_key().to_bytes())
         .await
         .unwrap();
     let (url, server) = spawn_gateway(store).await;
@@ -239,7 +340,7 @@ async fn authenticated_replacement_closes_the_previous_connection() {
     let identity = HostIdentity::generate();
     let secret = identity.to_secret_bytes();
     let host = store
-        .enroll_host("Company DevBox", &identity.public_key().to_bytes())
+        .enroll_host("Lab DevBox", &identity.public_key().to_bytes())
         .await
         .unwrap();
     let (url, server) = spawn_gateway(store).await;
@@ -278,11 +379,11 @@ async fn gateway_disconnect_closes_all_active_host_pty_sessions() {
     let identity = HostIdentity::generate();
     let secret = identity.to_secret_bytes();
     let host = store
-        .enroll_host("Company DevBox", &identity.public_key().to_bytes())
+        .enroll_host("Lab DevBox", &identity.public_key().to_bytes())
         .await
         .unwrap();
     let device = store
-        .add_device("Baoli MacBook", "ssh-ed25519 AAAATEST")
+        .add_device("Lab client", "ssh-ed25519 AAAATEST")
         .await
         .unwrap();
     store.grant_device(&device.id, &host.id).await.unwrap();
@@ -369,7 +470,7 @@ async fn persistent_host_reconnects_after_pairing_connection_replaces_it() {
     let identity = HostIdentity::generate();
     let secret = identity.to_secret_bytes();
     let host = store
-        .enroll_host("Company DevBox", &identity.public_key().to_bytes())
+        .enroll_host("Lab DevBox", &identity.public_key().to_bytes())
         .await
         .unwrap();
     let state = HostWsState::new(store).with_pairing_base_url("https://gateway.example.com");

@@ -51,6 +51,25 @@ fn sibling_cli_must_be_in_the_same_direct_release_directory() {
 
 #[cfg(unix)]
 #[test]
+fn managed_bin_alias_must_resolve_inside_the_enrolled_release_tree() {
+    use farpilot_host_runner::layout::resolve_managed_cli;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("FarPilot");
+    let release = root.join("releases/0.1.2-x86_64-pc-windows-msvc");
+    fs::create_dir_all(&release).unwrap();
+    let runner = "farpilot-host-runner.exe";
+    fs::write(release.join(runner), b"runner").unwrap();
+    fs::write(release.join("farpilot.exe"), b"cli").unwrap();
+    std::os::unix::fs::symlink(&release, root.join("bin")).unwrap();
+    assert_eq!(
+        resolve_managed_cli(&root.join("bin").join(runner), &root).unwrap(),
+        release.join("farpilot.exe").canonicalize().unwrap()
+    );
+    assert!(resolve_managed_cli(&release.join(runner), tmp.path()).is_err());
+}
+
+#[cfg(unix)]
+#[test]
 fn sibling_cli_rejects_a_symlink() {
     let temp = tempfile::tempdir().unwrap();
     let releases = temp.path().join("releases");

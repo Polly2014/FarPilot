@@ -99,6 +99,13 @@ def validate_release(document)
   )
   verify_windows_index = build_steps.index { |step| step["name"] == "Verify Windows binaries" }
   package_windows_index = build_steps.index { |step| step["name"] == "Package exact Windows ZIP" }
+  signing_index = build_steps.index { |step| step["name"] == "Require trusted Windows signatures for stable tags" }
+  assert(signing_index && signing_index < package_windows_index, "stable signature gate missing before packaging")
+  signing = build_steps.fetch(signing_index)
+  assert(signing.fetch("if").include?("github.ref_type == 'tag'") && signing.fetch("if").include?("runner.os == 'Windows'"), "signature gate must cover Windows tags")
+  %w[Get-AuthenticodeSignature Valid Thumbprint farpilot-host-runner.exe farpilot.exe].each do |needle|
+    assert(signing.fetch("run").include?(needle), "missing signature requirement #{needle}")
+  end
   upload_index = build_steps.index { |step| step["uses"] == "actions/upload-artifact@v7" }
   assert(!verify_windows_index.nil?, "Windows native version verification is missing")
   assert(!package_windows_index.nil?, "Windows ZIP packaging step is missing")
@@ -185,6 +192,7 @@ mutations = {
   "broadened branch push" => ->(doc) { trigger_map(doc)["push"] = {"branches" => ["main"], "tags" => ["v*"]} },
   "top-level write" => ->(doc) { doc["permissions"]["contents"] = "write" },
   "unguarded publish" => ->(doc) { doc["jobs"]["publish"]["if"] = "always()" },
+  "unsigned Windows stable build" => ->(doc) { doc["jobs"]["build"]["steps"].reject! { |step| step["name"] == "Require trusted Windows signatures for stable tags" } },
   "missing installer" => ->(doc) { doc["jobs"]["assemble"]["steps"].reject! { |step| step.to_s.include?("install-gateway.sh") } },
   "missing dependency policy run" => ->(doc) { doc["jobs"]["quality"]["steps"].reject! { |step| step["name"] == "Verify dependency policy" } },
   "mutable cargo-deny action" => ->(doc) {

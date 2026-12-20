@@ -766,4 +766,4 @@ Mark background Host accepted only if every spec criterion passes. Otherwise res
 
 - [ ] **Step 6: Final commit/push authorization checkpoint**
 
-Do not publish acceptance claims without Polly's confirmation of the physical logon/no-window observations.
+Confirm actual sign-in and window behavior on Windows before publishing acceptance claims.

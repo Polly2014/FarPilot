@@ -2,7 +2,7 @@
 
 ## Scope and trust boundary
 
-The direct installers trust two HTTPS origins:
+The stable direct installers trust two HTTPS origins:
 
 1. `farpilot.polly.wang` for the stable bootstrap script and latest-manifest redirect;
 2. GitHub Release hosting for immutable versioned manifests and release assets.
@@ -10,6 +10,22 @@ The direct installers trust two HTTPS origins:
 The release manifest names one asset per supported target and includes its mandatory SHA-256 digest. The installer refuses non-HTTPS URLs, malformed manifests, unsupported targets, missing or duplicate fields, checksum mismatches, and staged binaries that report a different version.
 
 SHA-256 detects corruption and a binary that does not match the selected manifest. It does **not** protect against simultaneous compromise of both the GitHub Release asset and its manifest, or compromise of the bootstrap origin. GitHub Artifact Attestation or Cosign verification is a future strengthening, not a property claimed by the initial release.
+
+## Preview build receipts
+
+Windows and Linux CI artifacts include `preview-receipt.json`. It records the repository, checked-out commit, workflow run and attempt, platform and SHA-256 values. Windows receipts cover the script, portable CLI, ZIP and both ZIP members. The check also requires the two CLI copies to match and the installer to pin the build and downloads.
+
+1. Independently check the trusted GitHub repository, CI workflow, event, attempt and successful jobs. For `pull_request`, the checked-out `GITHUB_SHA` normally identifies a synthetic merge commit, not the PR head. Use the checkout revision in the run logs, not a value copied from the downloaded receipt.
+2. Before extracting, compare the original artifact archive's SHA-256 with the digest on GitHub. Use an empty directory and run the verifier from a reviewed checkout, not from the archive.
+3. Use `windows` or `linux` with the corresponding extracted directory:
+
+```sh
+python3 scripts/preview_receipt.py verify windows ./extracted \
+  --repository Polly2014/FarPilot --commit "$CHECKOUT_SHA" \
+  --run "$RUN_ID" --attempt "$RUN_ATTEMPT"
+```
+
+Stop on any mismatch. A receipt detects accidental changes or mixed builds. It is **not** an independently signed attestation, a timestamp or a substitute for checking the GitHub archive digest. Never use `create` to replace a missing receipt as evidence of provenance.
 
 ## Platform boundaries
 
@@ -23,7 +39,9 @@ The Windows installer is current-user scoped. Releases live under `%LOCALAPPDATA
 
 Published Windows packages are ZIP archives containing exactly two root-level regular files: `farpilot.exe` and `farpilot-host-runner.exe`. Before extraction, the installer validates the complete central directory and rejects missing, extra, nested, absolute, drive-qualified, traversal, duplicate-case, directory, symlink/reparse, empty, oversized, or otherwise unexpected entries. Each entry is limited to 64 MiB and the aggregate uncompressed size to 96 MiB. Accepted bytes are copied into installer-created files under a unique managed staging directory; archive-created filesystem metadata is never trusted. Local single-EXE injection remains only as a legacy migration and test path, while remote manifests must identify the ZIP format.
 
-SHA-256 is mandatory for the complete package. After extraction, both executables must be regular non-reparse files, independently satisfy the Authenticode policy, and report the exact manifest version before task, process, PATH, junction, or release activation changes. An unsigned Stage 0 binary is accepted only when the package digest matches. If Authenticode is present, the installer accepts `Valid` and rejects invalid signature states. A later release may declare signatures mandatory.
+SHA-256 is mandatory for the complete package. After extraction, both executables must be regular non-reparse files, independently satisfy the Authenticode policy, and report the exact manifest version before task, process, PATH, junction, or release activation changes. The managed installer allows digest-verified unsigned previews and rejects invalid signatures. Stable tag publication separately requires both signatures; see [code signing policy](code-signing-policy.md).
+
+The generated preview installer pins the CLI and ZIP digests in the script, not an independently signed manifest. Its download origin can be selected at packaging time with `-DownloadOrigin`; this is not an enrollment target. The default invocation on an unregistered machine only downloads software. `-Gateway` and `-Name` explicitly select enrollment. `-Status` and `-Uninstall` do not download a replacement. A deployment must explicitly choose which generated artifact to serve: a PR or CI build never changes the live site.
 
 Host identity and configuration remain outside release directories and are never deleted during an upgrade. When an existing managed Host was running, activation starts the replacement Runner and commits only after `host-status.json` reports a fresh `online` state; timeout stops the replacement and restores the prior task, PATH, junctions, install metadata, and release. Default `-Uninstall` also preserves identity and configuration; only `-Uninstall -PurgeState` after exact typed confirmation removes known identity/configuration files. Uninstall preflights managed trees, quarantines removals transactionally, and refuses external or reparse-point paths.
 

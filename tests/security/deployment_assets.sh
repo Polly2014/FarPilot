@@ -2,7 +2,7 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 service="$root/deploy/gateway/farpilot-gateway.service"
-nginx="$root/deploy/gateway/farpilot.polly.wang.nginx"
+nginx="$root/deploy/gateway/gateway.example.nginx"
 windows="$root/deploy/windows/install.ps1"
 runbook="$root/docs/stage0-runbook.md"
 gateway_installer="$root/deploy/gateway/install.sh"
@@ -41,6 +41,11 @@ PY
 }
 
 assert_installer_redirects "$nginx"
+grep -Fq 'server_name gateway.example.com;' "$nginx"
+if grep -Fq 'polly.wang' "$nginx" "$root/deploy/gateway/install.ps1"; then
+  echo 'Deployment templates must not pin a personal Gateway' >&2
+  exit 1
+fi
 
 grep -q '127.0.0.1:8787' "$service"
 grep -q 'NoNewPrivileges=true' "$service"
