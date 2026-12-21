@@ -16,6 +16,8 @@ Commands below describe this branch. A running Gateway or downloaded script from
 
 ## Native Herdr Machine compatibility (experimental)
 
+The [compatibility lab](tests/e2e/README.md#herdr-compatibility-lab) checks stable releases without upgrading any machine. A matching client capability report alone does not expand support.
+
 `farpilot host native-check` checks the configured local Herdr client and running server. Without a Host configuration, it looks for `herdr` on PATH and checks `default`. It prints capability flags only and exits nonzero if a requirement is missing. It never starts or upgrades Herdr. A successful check is not proof of SSH connectivity or a remote Machine setup.
 
 The optional remote preflight is off by default. A Windows Host started with `FARPILOT_NATIVE_CHECK=1` advertises status support during the WebSocket upgrade. A Gateway operator with access to the **private local Gateway socket** can run `farpilot gateway native-check --device-id <device-id> --host-id <host-id>`. This is an operator diagnostic, not a public endpoint. The socket must remain owner-only: the caller supplies a device ID, not proof of device identity.
