@@ -9,6 +9,27 @@ The CI matrix adds two environment-specific checks that cannot be reproduced ful
 
 No test logs terminal payloads, private keys, real hostnames, public IPs, or raw production tokens.
 
+## Herdr compatibility lab
+
+[Herdr compatibility](../../.github/workflows/herdr-compat.yml) checks the official `herdrdev/herdr` stable releases. The admission version and protocol come from [FarPilot core](../../crates/farpilot-core/src/frame.rs). It does not change those constants, SSH request matching, installed software, device records or deployments.
+
+- **Pull request:** changes to the lab or native compatibility contract exercise the pinned baseline. No issues are created.
+- **Weekly:** Monday 03:17 UTC, after merge to the default branch. Skip the existing baseline and versions already reported by the Actions bot, including closed issues. Incomplete probes are retried on the next weekly run.
+- **Manual:** choose **Actions → Herdr compatibility → Run workflow** on the default branch. Enter `latest` or a stable tag such as `v0.9.5`. Manual runs always retest and never create issues.
+
+Each platform verifies the GitHub release asset SHA-256 before starting `herdr status client --json` with disposable user directories. The Windows probe extracts only `herdr.exe`; it does not test ConPTY. Reports include the protocol, generation, missing required capabilities and optional idle-timeout flag, not raw status JSON. Matching macOS clients also run both Native Machine labs below, including real loopback OpenSSH. No test connects to an existing Gateway.
+
+Read the Actions summary or the `herdr-compatibility` artifact (`compatibility.md`, 30 days):
+
+| Result | Meaning |
+|---|---|
+| `passed` | All three client probes meet the baseline and both Mac labs passed. This is not a Windows-to-Mac field test. |
+| `unsupported` | Client capabilities match but the version is outside the strict pin. The native connection was not tested. |
+| `incompatible` | A required client capability, generation or protocol differs. Optional idle timeout is not required. |
+| `inconclusive` | Incomplete evidence or failed native lab. Inspect logs; do not infer an upstream regression. |
+
+Only scheduled `unsupported` or `incompatible` results with complete probes can create a tracking issue. The write job has no upstream binaries or raw reports. Release lookup or integrity failures are workflow errors, not compatibility findings. GitHub asset digests are not independent vendor signatures.
+
 ## Native Machine lab
 
 On macOS with Herdr TUI 0.9.5, Python 3 and `pyte` 0.8.2 on the Python import path, run the fast fixture from the repository root:

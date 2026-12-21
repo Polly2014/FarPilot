@@ -1,0 +1,154 @@
+name: Herdr compatibility
+
+on:
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable Herdr release (latest or vX.Y.Z)
+        required: true
+        default: latest
+        type: string
+  pull_request:
+    paths:
+      - .github/workflows/herdr-compat.yml
+      - scripts/herdr_compat.py
+      - tests/acceptance/test_herdr_compat.py
+      - tests/e2e/native_machine.py
+      - crates/farpilot-host/tests/native_machine.rs
+      - crates/farpilot-host/src/native.rs
+      - crates/farpilot-gateway/src/native_ssh.rs
+      - crates/farpilot-core/src/frame.rs
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      tag: ${{ steps.select.outputs.tag }}
+      run: ${{ steps.select.outputs.run }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED: ${{ inputs.version || 'latest' }}
+        run: python3 scripts/herdr_compat.py plan "$REQUESTED"
+
+  probe:
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: linux, runner: ubuntu-24.04 }
+          - { system: windows, runner: windows-latest }
+          - { system: macos, runner: macos-latest }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+      SYSTEM: ${{ matrix.system }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Download and check official release digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/herdr_compat.py download "$TAG" herdr-bin
+      - name: Check client in a disposable home
+        id: client
+        run: python scripts/herdr_compat.py probe "$TAG" herdr-bin
+      - name: Save allowlisted capability data
+        env:
+          REPORT: ${{ steps.client.outputs.report }}
+        run: |
+          mkdir results
+          printf '%s\n' "$REPORT" > "results/$SYSTEM.json"
+      - uses: dtolnay/rust-toolchain@stable
+        if: matrix.system == 'macos' && steps.client.outputs.admitted == 'true'
+      - name: Run isolated Machine and loopback OpenSSH regressions
+        if: matrix.system == 'macos' && steps.client.outputs.admitted == 'true'
+        run: |
+          python -m pip install --disable-pip-version-check pyte==0.8.2
+          cargo build --locked -p farpilot-cli --bin farpilot
+          export PATH="$PWD/herdr-bin:$PATH"
+          test "$(command -v herdr)" = "$PWD/herdr-bin/herdr"
+          cargo test --locked -p farpilot-host --test native_machine -- --ignored --test-threads=1 | tee "$RUNNER_TEMP/lab.log"
+          grep -Fq 'test result: ok. 2 passed; 0 failed' "$RUNNER_TEMP/lab.log"
+          touch results/native-passed
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.client.outcome == 'success'
+        with:
+          name: herdr-probe-${{ matrix.system }}
+          path: results/
+          if-no-files-found: error
+          retention-days: 7
+
+  report:
+    needs: [plan, probe]
+    if: always() && !cancelled() && needs.plan.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      verdict: ${{ steps.summary.outputs.verdict }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: herdr-probe-*
+          merge-multiple: true
+          path: results
+      - id: summary
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: python3 scripts/herdr_compat.py report "$TAG" results
+      - uses: actions/upload-artifact@v7
+        with:
+          name: herdr-compatibility
+          path: compatibility.md
+          retention-days: 30
+      - name: Require complete evidence
+        if: >-
+          steps.summary.outputs.verdict == 'inconclusive' ||
+          (github.event_name == 'pull_request' && steps.summary.outputs.verdict != 'passed')
+        run: exit 1
+
+  notify:
+    needs: [plan, probe, report]
+    if: >-
+      github.event_name == 'schedule' &&
+      (needs.report.outputs.verdict == 'unsupported' || needs.report.outputs.verdict == 'incompatible')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency: herdr-notify-${{ needs.plan.outputs.tag }}
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: python3 scripts/herdr_compat.py notify "$TAG"
